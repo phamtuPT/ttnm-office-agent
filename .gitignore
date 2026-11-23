@@ -1,0 +1,31 @@
+# Bí mật
+.env
+*.env.local
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+
+# Node
+node_modules/
+dist/
+
+# Dữ liệu chạy thử (tệp người dùng tải lên, DB)
+storage/
+
+# Công cụ cá nhân
+.claude/
+.vscode/
+.idea/
+~$*
+.coverage
+backend/eval/results/
+
+# Playwright
+frontend/test-results/
+frontend/playwright-report/
+
+# Bản ghi giọng nói tổng hợp (tạo lại bằng python -m eval.voice_eval synth)
+backend/eval/voice_dataset/tts/
