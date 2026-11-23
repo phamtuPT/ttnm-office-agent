@@ -1,6 +1,5 @@
 from functools import lru_cache
 from pathlib import Path
-
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -47,6 +46,8 @@ class Settings(BaseSettings):
     max_upload_mb: int = 20
     max_image_mb: int = 10
     cors_origins: list[str] = ["http://localhost:5173", "http://localhost:3000"]
+    local_workspace_enabled: bool = False
+    local_workspace_origin: str = "http://127.0.0.1:5173"
     soffice_path: str = ""  # để trống = tìm soffice/libreoffice trong PATH
     # Dịch vụ chạy mã phân tích dữ liệu (run_python) — container riêng, không có mạng. Trống = tắt tính năng.
     sandbox_url: str = ""
