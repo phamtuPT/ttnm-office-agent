@@ -1,15 +1,20 @@
-import { Download, History, ListTree, Printer, Redo2, Undo2 } from "lucide-react";
+import { useLocale } from "../locale";
+import { Download, History, ListTree, Printer, Redo2, Save, Undo2 } from "lucide-react";
 import { SquareFunction } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { flushSync } from "react-dom";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal, flushSync } from "react-dom";
 import * as XLSX from "xlsx";
 import { renderAsync } from "docx-preview";
-import { api } from "../api";
-import type { FileDiff, OfficeFile, Selection } from "../types";
+import { api, type ManualCellStyle, type ManualEdit } from "../api";
+import type { FileDiff, OfficeFile, PreviewLocation, QuickActionId, Selection } from "../types";
 import { type ChartInfo, ChartView } from "./ChartView";
 import { FileKindIcon } from "./icons";
 import { MathText, replaceDocxMath } from "./MathText";
 import { createEvaluator, formatValue } from "../formulas";
+import { SlideViewer } from "./SlideViewer";
+import { SelectionActions } from "./SelectionActions";
+import { WordReview } from "./WordReview";
+import { fontShortcut, fontStyles, OfficeFontControls } from "./OfficeFontControls";
 
 interface Props {
   file: OfficeFile;
@@ -20,13 +25,25 @@ interface Props {
   onUndo: () => void;
   onRedo: () => void;
   onHistory: () => void;
+  location?: PreviewLocation | null;
+  onClearLocation?: () => void;
+  onQuickAction?: (action: QuickActionId, text: string) => void;
+  onReviewLocate?: (paragraph: number, revision: string) => void;
+  onError?: (message: string) => void;
   /** Người dùng vừa sửa ô trực tiếp trên lưới (đã lưu thành phiên bản mới). */
   onEdited?: (diff: FileDiff) => void;
+  onSaving?: (saving: boolean, error?: string) => void;
+  onSave?: () => void;
 }
 
 export function PreviewPane(p: Props) {
+  const { t: tr } = useLocale();
   const { file } = p;
-  const [printView, setPrintView] = useState(false);
+  const [printView, setPrintView] = useState(true);
+  const [showReview, setShowReview] = useState(false);
+  useEffect(() => {
+    if (p.location?.kind === "docx") setPrintView(false);
+  }, [p.location]);
   const sel = p.selection?.file === file.name ? p.selection : null;
 
   return (
@@ -36,20 +53,26 @@ export function PreviewPane(p: Props) {
         <b className="name">{file.name}</b>
         <span className="pill mono">v{file.current_version}</span>
         <span className="spacer" />
-        <button className="btn" onClick={p.onUndo} disabled={file.current_version <= file.oldest_version} title="Hoàn tác yêu cầu gần nhất trên tệp này"><Undo2 size={16} aria-hidden /> Hoàn tác</button>
-        <button className="btn" onClick={p.onRedo} disabled={file.current_version >= file.latest_version} title="Làm lại"><Redo2 size={16} aria-hidden /> Làm lại</button>
-        <button className="btn" onClick={p.onHistory} title="Xem thay đổi theo từng yêu cầu, khôi phục phiên bản cũ"><History size={16} aria-hidden /> Lịch sử</button>
+        <button className={p.onSave ? "btn icon" : "btn"} aria-label={tr("Hoàn tác")} onClick={p.onUndo} disabled={file.current_version <= file.oldest_version} title={tr("Hoàn tác yêu cầu gần nhất trên tệp này")}><Undo2 size={16} aria-hidden /> {!p.onSave && tr("Hoàn tác")}</button>
+        <button className={p.onSave ? "btn icon" : "btn"} aria-label={tr("Làm lại")} onClick={p.onRedo} disabled={file.current_version >= file.latest_version} title={tr("Làm lại")}><Redo2 size={16} aria-hidden /> {!p.onSave && tr("Làm lại")}</button>
+        <button className={p.onSave ? "btn icon" : "btn"} aria-label={tr("Lịch sử")} onClick={p.onHistory} title={tr("Xem thay đổi theo từng yêu cầu, khôi phục phiên bản cũ")}><History size={16} aria-hidden /> {!p.onSave && tr("Lịch sử")}</button>
         {file.kind === "docx" && (
-          <button className="btn" onClick={() => setPrintView((v) => !v)} aria-pressed={printView}>{printView ? <><ListTree size={16} aria-hidden /> Dàn ý</> : <><Printer size={16} aria-hidden /> Bản in</>}</button>
+          <>
+            <button className="btn" onClick={() => { p.onClearLocation?.(); setPrintView((v) => !v); }} aria-pressed={printView}>{printView ? <><ListTree size={16} aria-hidden /> {tr("Dàn ý")}</> : <><Printer size={16} aria-hidden /> {tr("Bản in")}</>}</button>
+            <button className="btn" onClick={() => setShowReview((open) => !open)} aria-expanded={showReview}>{tr("Duyệt đề xuất")}</button>
+          </>
         )}
-        <a className="btn primary" href={api.fileContentUrl(file.id)} download={file.name}><Download size={16} aria-hidden /> Tải về</a>
+        {p.onSave ? <button className="btn icon" onClick={p.onSave} title={tr("Lưu")} aria-label={tr("Lưu")}><Save size={16} aria-hidden /></button>
+          : <a className="btn primary" href={api.fileContentUrl(file.id)} download={file.name}><Download size={16} aria-hidden /> {tr("Tải về")}</a>}
       </header>
       <p className="hint">
-        {file.kind === "xlsx" && "Bấm một ô để đặt vị trí bắt đầu, kéo (hoặc Shift + mũi tên) để giới hạn vùng trợ lý được sửa. Gõ hoặc nhấp đúp để sửa ô."}
-        {file.kind === "docx" && !printView && "Bấm vào đoạn để chọn (Ctrl+bấm để chọn nhiều)."}
-        {file.kind === "pptx" && "Bấm vào slide để chọn (Ctrl+bấm để chọn nhiều)."}
+        {file.kind === "xlsx" && tr("Bấm một ô để đặt vị trí bắt đầu, kéo (hoặc Shift + mũi tên) để giới hạn vùng trợ lý được sửa. Gõ hoặc nhấp đúp để sửa ô.")}
+        {file.kind === "docx" && !printView && tr("Bấm vào đoạn để chọn (Ctrl+bấm để chọn nhiều).")}
+        {file.kind === "pptx" && tr("Duyệt slide và đánh dấu những slide cần gửi cho trợ lý.")}
       </p>
       <div className="preview-body">
+        {file.kind === "docx" && showReview && <WordReview key={file.id} fileId={file.id} reloadKey={p.reloadKey}
+          onEdited={p.onEdited} onLocate={(index, revision) => p.onReviewLocate?.(index, revision)} onError={p.onError} />}
         {file.kind === "xlsx" && <XlsxView {...p} selection={sel} />}
         {file.kind === "docx" && (printView ? <DocxPrint {...p} /> : <OutlineView {...p} selection={sel} />)}
         {file.kind === "pptx" && <SlidesView {...p} selection={sel} />}
@@ -63,8 +86,27 @@ export function PreviewPane(p: Props) {
 const MAX_ROWS = 300;
 const MAX_COLS = 40;
 
-function XlsxView({ file, reloadKey, diff, selection, onSelect, onEdited }: Props) {
+type CellValues = { ref: string; value: string | null }[];
+type GridProps = Pick<Props, "onSaving" | "reloadKey" | "diff" | "selection" | "onSelect" | "onEdited" | "onClearLocation" | "onQuickAction"> & {
+  file: Pick<OfficeFile, "id" | "name">;
+  toolbarHost?: HTMLDivElement | null;
+  location?: { kind: "xlsx"; sheet: string; range: string; buffer?: ArrayBuffer } | { kind: "docx" } | null;
+  workspace?: {
+    contentUrl: string;
+    sheets?: { name: string; charts?: ChartInfo[] }[];
+    save: (sheet: string, cells: CellValues) => Promise<unknown>;
+    format?: (edit: ManualEdit) => Promise<unknown>;
+    clipboard?: boolean;
+    readOnly?: boolean;
+    styles?: Record<string, Record<string, ManualCellStyle>>;
+  };
+};
+
+export function XlsxView({ file, reloadKey, diff, selection, onSelect, onEdited, location, onClearLocation, onQuickAction, workspace, onSaving, toolbarHost }: GridProps) {
+  const { t: tr } = useLocale();
   const [wb, setWb] = useState<XLSX.WorkBook | null>(null);
+  const [loadedUrl, setLoadedUrl] = useState("");
+  const [loadError, setLoadError] = useState(false);
   const [sheet, setSheet] = useState<string>("");
   const [drag, setDrag] = useState<{ a: XLSX.CellAddress; b: XLSX.CellAddress } | null>(null);
   const [charts, setCharts] = useState<Record<string, ChartInfo[]>>({});
@@ -72,36 +114,78 @@ function XlsxView({ file, reloadKey, diff, selection, onSelect, onEdited }: Prop
   const [anchor, setAnchor] = useState<XLSX.CellAddress | null>(null); // đầu vùng chọn khi giữ Shift
   const [edit, setEdit] = useState<string | null>(null); // nội dung đang gõ vào ô đang chọn
   const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const [failedCells, setFailedCells] = useState<CellValues | null>(null);
   const [editError, setEditError] = useState<string | null>(null);
   const gridRef = useRef<HTMLTableElement>(null);
   const editDone = useRef(false); // Enter/Esc đã xử lý → bỏ qua blur theo sau
+  const formatting = useRef(false);
+  const restoreFormatFocus = useRef(false);
   const evaluator = useMemo(() => (wb ? createEvaluator(wb) : null), [wb]);
+  const excelLocation = location?.kind === "xlsx" ? location : null;
+  const sourceRange = excelLocation?.sheet === sheet && excelLocation ? XLSX.utils.decode_range(excelLocation.range) : null;
+  const sourceCell = sourceRange ? XLSX.utils.encode_cell(sourceRange.s) : null;
 
+  const contentUrl = workspace?.contentUrl ?? api.fileContentUrl(file.id);
+  const workspaceSheets = workspace?.sheets;
+  const isWorkspace = !!workspace;
   useEffect(() => {
+    if (isWorkspace) return;
     api.outline(file.id)
       .then((o) => setCharts(Object.fromEntries(o.sheets.map((s: any) => [s.name, s.charts ?? []]))))
       .catch(() => setCharts({}));
-    fetch(api.fileContentUrl(file.id))
-      .then((r) => r.arrayBuffer())
-      .then((buf) => {
+  }, [file.id, reloadKey, isWorkspace]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoadError(false);
+    const buffer = excelLocation?.buffer ? Promise.resolve(excelLocation.buffer) :
+      fetch(contentUrl).then((r) => {
+        if (r.ok === false) throw new Error(String(r.status));
+        return r.arrayBuffer();
+      });
+    buffer.then((buf) => {
+        if (cancelled) return;
         const book = XLSX.read(buf, { cellFormula: true, sheetStubs: true, cellNF: true });
         setWb(book);
-        setSheet((s) => (book.SheetNames.includes(s) ? s : book.SheetNames[0]));
-      });
-  }, [file.id, reloadKey]);
+        setLoadedUrl(contentUrl);
+        setSheet((s) => excelLocation?.sheet ?? (book.SheetNames.includes(s) ? s : book.SheetNames[0]));
+      }).catch(() => { if (!cancelled) setLoadError(true); });
+    return () => { cancelled = true; };
+  }, [contentUrl, reloadKey, excelLocation]);
 
-  if (!wb || !evaluator) return <p className="hint">Đang tải…</p>;
+  useEffect(() => {
+    if (!sourceCell || !wb) return;
+    const cell = document.getElementById(`xl-${sourceCell}`);
+    cell?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    cell?.focus({ preventScroll: true });
+  }, [excelLocation, sourceCell, wb]);
+
+  useEffect(() => {
+    if (!restoreFormatFocus.current || loadedUrl !== contentUrl || !gridRef.current) return;
+    restoreFormatFocus.current = false;
+    if (document.activeElement === document.body) {
+      (gridRef.current.querySelector<HTMLInputElement>(".cell-edit") ?? gridRef.current).focus();
+    }
+  }, [wb, loadedUrl, contentUrl]);
+
+  if (loadError) return <p className="hint" role="alert">{tr("Không mở được bảng tính. Hãy tải lại.")}</p>;
+  if (!wb || !evaluator || loadedUrl !== contentUrl) return <p className="hint">{tr("Đang tải…")}</p>;
+  const sheetCharts = isWorkspace ? workspaceSheets?.find((item) => item.name === sheet)?.charts : charts[sheet];
   const ws = wb.Sheets[sheet];
   const range = XLSX.utils.decode_range(ws?.["!ref"] ?? "A1");
   // Luôn hiện tối thiểu một lưới 30×8 để bảng tính trống vẫn trông như bảng tính
-  const rows = Math.min(Math.max(range.e.r, 29), MAX_ROWS - 1);
-  const cols = Math.min(Math.max(range.e.c, 7), MAX_COLS - 1);
+  const rowStart = sourceRange && sourceRange.e.r >= MAX_ROWS ? Math.max(0, sourceRange.s.r - 3) : 0;
+  const colStart = sourceRange && sourceRange.e.c >= MAX_COLS ? Math.max(0, sourceRange.s.c - 2) : 0;
+  const rows = Math.min(Math.max(range.e.r, sourceRange?.e.r ?? 0, rowStart + 29), rowStart + MAX_ROWS - 1, 1048575);
+  const cols = Math.min(Math.max(range.e.c, sourceRange?.e.c ?? 0, colStart + 7), colStart + MAX_COLS - 1, 16383);
   const changed = new Set((diff?.cells ?? []).filter((c) => c.sheet === sheet).map((c) => c.ref));
 
   const selRange = drag
     ? { s: { r: Math.min(drag.a.r, drag.b.r), c: Math.min(drag.a.c, drag.b.c) }, e: { r: Math.max(drag.a.r, drag.b.r), c: Math.max(drag.a.c, drag.b.c) } }
     : selection?.sheet === sheet && selection.range ? XLSX.utils.decode_range(selection.range) : null;
   const inSel = (r: number, c: number) => !!selRange && r >= selRange.s.r && r <= selRange.e.r && c >= selRange.s.c && c <= selRange.e.c;
+  const settledRange = !drag && selRange && (selRange.s.r !== selRange.e.r || selRange.s.c !== selRange.e.c) ? selRange : null;
 
   const finish = () => {
     if (!drag || !selRange) return;
@@ -131,11 +215,13 @@ function XlsxView({ file, reloadKey, diff, selection, onSelect, onEdited }: Prop
     return cell && cell.t !== "z" ? String(cell.v ?? "") : "";
   };
   const activeAddr = active ? XLSX.utils.encode_cell(active) : "";
+  const selectedRange = selRange ?? (active ? { s: active, e: active } : null);
+  const styleMap = workspace?.styles?.[sheet];
   const activeContent = source(active);
   const cellId = (addr: string) => `xl-${addr}`;
 
   const move = (r: number, c: number, extend = false) => {
-    const next = { r: Math.max(0, Math.min(r, rows)), c: Math.max(0, Math.min(c, cols)) };
+    const next = { r: Math.max(rowStart, Math.min(r, rows)), c: Math.max(colStart, Math.min(c, cols)) };
     const start = extend ? (anchor ?? active ?? next) : next;
     setActive(next);
     if (!extend) setAnchor(next);
@@ -144,21 +230,68 @@ function XlsxView({ file, reloadKey, diff, selection, onSelect, onEdited }: Prop
     requestAnimationFrame(() => document.getElementById(cellId(XLSX.utils.encode_cell(next)))?.scrollIntoView({ block: "nearest", inline: "nearest" }));
   };
 
-  const save = async (cells: { ref: string; value: string | null }[]) => {
+  const write = async (operation: () => Promise<FileDiff>, cells?: CellValues, restoreGrid = true) => {
+    if (saving) return;
+    onSaving?.(true);
+    let failure: string | undefined;
     setSaving(true);
     setEditError(null);
+    setFailedCells(null);
+    setSaved(false);
     try {
-      const res = await api.editCells(file.id, sheet, cells);
-      onEdited?.(res.diff);
+      const diff = await operation();
+      onEdited?.(diff);
+      setSaved(true);
     } catch (e) {
-      setEditError((e as Error).message);
+      failure = (e as Error).message;
+      setEditError(failure);
+      if (workspace?.clipboard && cells) setFailedCells(cells);
     } finally {
+      onSaving?.(false, failure);
       setSaving(false);
-      gridRef.current?.focus();
+      if (restoreGrid) gridRef.current?.focus();
     }
   };
 
+  const save = (cells: CellValues) => write(async () => {
+    if (!workspace) return (await api.editCells(file.id, sheet, cells)).diff;
+    await workspace.save(sheet, cells);
+    return {};
+  }, cells);
+
+  const formatCells = async (properties: Omit<ManualEdit, "op">, keyboard = false) => {
+    const submit = workspace?.format;
+    if (!submit || !selectedRange || saving || formatting.current) return;
+    const editingCell = keyboard && edit !== null;
+    formatting.current = true;
+    try {
+      await write(async () => {
+        await submit({ op: "xlsx.format_range", sheet,
+          range: editingCell ? activeAddr : XLSX.utils.encode_range(selectedRange),
+          cell_value: editingCell ? edit : undefined, ...properties });
+        if (editingCell) {
+          editDone.current = true;
+          setEdit(null);
+        }
+        restoreFormatFocus.current = keyboard;
+        return {};
+      }, undefined, editingCell);
+    } finally {
+      formatting.current = false;
+    }
+  };
+
+  const useFontShortcut = (event: React.KeyboardEvent) => {
+    const toggle = fontShortcut(event);
+    if (!toggle || !workspace?.format) return false;
+    event.preventDefault();
+    event.stopPropagation();
+    if (!event.repeat) void formatCells({ toggle_font: toggle }, true);
+    return true;
+  };
+
   const startEdit = (value: string) => {
+    if (workspace?.readOnly) return;
     editDone.current = false;
     setEdit(value);
   };
@@ -174,8 +307,13 @@ function XlsxView({ file, reloadKey, diff, selection, onSelect, onEdited }: Prop
   };
 
   const clearSelection = () => {
+    if (workspace?.readOnly) return;
     const rng = selRange ?? (active ? { s: active, e: active } : null);
     if (!rng) return;
+    if (workspace?.clipboard && (rng.e.r - rng.s.r + 1) * (rng.e.c - rng.s.c + 1) > 500) {
+      setEditError(tr("Mỗi thao tác chỉ hỗ trợ tối đa 500 ô."));
+      return;
+    }
     const cells: { ref: string; value: null }[] = [];
     for (let r = rng.s.r; r <= rng.e.r; r++) {
       for (let c = rng.s.c; c <= rng.e.c; c++) {
@@ -189,7 +327,8 @@ function XlsxView({ file, reloadKey, diff, selection, onSelect, onEdited }: Prop
   };
 
   const onGridKey = (e: React.KeyboardEvent) => {
-    if (edit !== null) return;
+    if (useFontShortcut(e)) return;
+    if (edit !== null || e.nativeEvent.isComposing) return;
     if (!active) {
       if (e.key.startsWith("Arrow")) { e.preventDefault(); move(0, 0); }
       return;
@@ -221,6 +360,7 @@ function XlsxView({ file, reloadKey, diff, selection, onSelect, onEdited }: Prop
   };
 
   const onEditKey = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (useFontShortcut(e) || e.nativeEvent.isComposing || formatting.current) return;
     if (e.key === "Enter") {
       e.preventDefault();
       commit(e.currentTarget.value, [e.shiftKey ? -1 : 1, 0]);
@@ -235,52 +375,100 @@ function XlsxView({ file, reloadKey, diff, selection, onSelect, onEdited }: Prop
     }
   };
 
+  const pasteText = (raw: string) => {
+    if (!active || !raw) return;
+    const data = raw.replace(/\r\n?/g, "\n").replace(/\n$/, "").split("\n").map((row) => row.split("\t"));
+    const width = data.reduce((max, row) => Math.max(max, row.length), 0);
+    if (data.length * width > 500 || active.r + data.length - 1 > rowStart + MAX_ROWS - 1 ||
+      active.c + width - 1 > colStart + MAX_COLS - 1 || active.r + data.length > 1048576 || active.c + width > 16384) {
+      setEditError(tr("Vùng dán vượt khung bảng hoặc giới hạn 500 ô."));
+      return;
+    }
+    void save(data.flatMap((row, r) => Array.from({ length: width }, (_, c) => ({
+      ref: XLSX.utils.encode_cell({ r: active.r + r, c: active.c + c }), value: row[c] ?? "",
+    }))));
+  };
+  const copyText = () => {
+    if (!selectedRange) return "";
+    const { s, e } = selectedRange;
+    return Array.from({ length: e.r - s.r + 1 }, (_, r) =>
+      Array.from({ length: e.c - s.c + 1 }, (_, c) => show(s.r + r, s.c + c).text.replace(/[\t\r\n]/g, " ")).join("\t")
+    ).join("\n");
+  };
   return (
     <div className="sheet-wrap" onMouseUp={finish} onMouseLeave={finish}>
+      {toolbarHost && workspace?.format && createPortal(<div className="word-format-bar">
+        <OfficeFontControls format={styleMap?.[activeAddr]} disabled={!selectedRange || saving || edit !== null}
+          onEdit={(properties) => void formatCells(properties)} />
+      </div>, toolbarHost)}
       <div className="tabs">
         {wb.SheetNames.map((n) => (
-          <button key={n} className={n === sheet ? "active" : ""} onClick={() => { setSheet(n); setActive(null); setEdit(null); }}>{n}</button>
+          <button key={n} className={n === sheet ? "active" : ""} onClick={() => { onClearLocation?.(); setSheet(n); setActive(null); setEdit(null); onSelect(null); }}>{n}</button>
         ))}
       </div>
-      <div className="formula-bar" aria-label="Thanh công thức">
-        <span className="name-box" aria-label="Ô đang chọn">{activeAddr}</span>
+      <div className="formula-bar" aria-label={tr("Thanh công thức")}>
+        <span className="name-box" aria-label={tr("Ô đang chọn")}>{activeAddr}</span>
         <SquareFunction size={16} className="fx" aria-hidden />
         <span className="formula-text" title={edit ?? activeContent}>{edit ?? activeContent}</span>
-        {saving && <span className="formula-status">Đang lưu…</span>}
+        {saving && <span className="formula-status">{tr("Đang lưu…")}</span>}
+        {workspace?.clipboard && saved && !saving && <span className="formula-status" role="status">{tr("Đã lưu tệp")}</span>}
         {editError && <span className="formula-status error" role="alert">{editError}</span>}
+        {failedCells && <button className="btn" onClick={() => void navigator.clipboard.writeText(failedCells.map((cell) =>
+          cell.value ?? "").join("\n")).catch((e) => setEditError(e.message))}>{tr("Sao chép nội dung chưa lưu")}</button>}
       </div>
       <div className="grid-scroll">
         <table
           ref={gridRef}
           className="grid"
           role="grid"
-          aria-label={`Trang tính ${sheet}. Phím mũi tên để di chuyển, gõ để sửa ô, Enter để lưu`}
+          aria-label={tr("Trang tính {0}. Phím mũi tên để di chuyển, gõ để sửa ô, Enter để lưu", sheet)}
           aria-multiselectable="true"
           aria-activedescendant={active ? cellId(activeAddr) : undefined}
           tabIndex={0}
           onKeyDown={onGridKey}
+          onCopy={(event) => {
+            if (!workspace?.clipboard || !selectedRange || edit !== null) return;
+            event.preventDefault();
+            event.clipboardData.setData("text/plain", copyText());
+          }}
+          onPaste={(event) => {
+            if (!workspace?.clipboard || !active || edit !== null) return;
+            event.preventDefault();
+            pasteText(event.clipboardData.getData("text/plain"));
+          }}
         >
           <thead>
             <tr>
               <th />
-              {Array.from({ length: cols + 1 }, (_, c) => <th key={c} scope="col">{XLSX.utils.encode_col(c)}</th>)}
+              {Array.from({ length: cols - colStart + 1 }, (_, offset) => colStart + offset).map((c) => <th key={c} scope="col">{XLSX.utils.encode_col(c)}</th>)}
             </tr>
           </thead>
           <tbody>
-            {Array.from({ length: rows + 1 }, (_, r) => (
+            {Array.from({ length: rows - rowStart + 1 }, (_, offset) => rowStart + offset).map((r) => (
               <tr key={r}>
                 <th scope="row">{r + 1}</th>
-                {Array.from({ length: cols + 1 }, (_, c) => {
+                {Array.from({ length: cols - colStart + 1 }, (_, offset) => colStart + offset).map((c) => {
                   const addr = XLSX.utils.encode_cell({ r, c });
                   const { text, cls } = show(r, c);
                   const isActive = active?.r === r && active?.c === c;
+                  const isSource = sourceRange && r >= sourceRange.s.r && r <= sourceRange.e.r && c >= sourceRange.s.c && c <= sourceRange.e.c;
+                  const style = styleMap?.[addr];
+                  const selected = inSel(r, c);
+                  const edges = selected && settledRange ? [
+                    r === settledRange.s.r && "top", r === settledRange.e.r && "bottom",
+                    c === settledRange.s.c && "left", c === settledRange.e.c && "right",
+                  ].filter(Boolean).join(" ") || undefined : undefined;
                   return (
                     <td
                       key={c}
                       id={cellId(addr)}
                       role="gridcell"
-                      aria-selected={inSel(r, c) || isActive}
-                      className={`${inSel(r, c) ? "sel" : ""} ${changed.has(addr) ? "changed" : ""} ${cls} ${isActive ? "active" : ""} ${isActive && edit !== null ? "editing" : ""}`}
+                      aria-selected={selected || isActive}
+                      data-selection-edge={edges}
+                      style={style ? { ...fontStyles(style),
+                        backgroundColor: !selected && !isSource ? style.fill : undefined } : undefined}
+                      tabIndex={addr === sourceCell ? -1 : undefined}
+                      className={`${selected ? "sel" : ""} ${changed.has(addr) ? "changed" : ""} ${cls} ${isActive ? "active" : ""} ${isActive && edit !== null ? "editing" : ""} ${isSource ? "source-target" : ""}`}
                       onMouseDown={(e) => {
                         if (edit !== null && isActive) return; // bấm trong ô đang sửa: để con trỏ chữ hoạt động
                         e.preventDefault();
@@ -297,11 +485,12 @@ function XlsxView({ file, reloadKey, diff, selection, onSelect, onEdited }: Prop
                         <input
                           className="cell-edit"
                           autoFocus
-                          aria-label={`Sửa ô ${addr}`}
+                          aria-label={tr("Sửa ô {0}", addr)}
                           value={edit}
+                          readOnly={saving}
                           onChange={(e) => setEdit(e.target.value)}
                           onKeyDown={onEditKey}
-                          onBlur={(e) => { if (!editDone.current) commit(e.currentTarget.value); }}
+                          onBlur={(e) => { if (!editDone.current && !formatting.current) commit(e.currentTarget.value); }}
                         />
                       ) : text}
                     </td>
@@ -311,11 +500,14 @@ function XlsxView({ file, reloadKey, diff, selection, onSelect, onEdited }: Prop
             ))}
           </tbody>
         </table>
+        {onQuickAction && selection?.range && selection.sheet === sheet && !drag && edit === null && !saving &&
+          <SelectionActions kind="xlsx" anchorId={cellId(XLSX.utils.encode_cell(XLSX.utils.decode_range(selection.range).s))}
+            onAction={onQuickAction} onDismiss={() => { onSelect(null); gridRef.current?.focus(); }} />}
       </div>
-      {range.e.r >= MAX_ROWS && <p className="hint">Chỉ hiển thị {MAX_ROWS} dòng đầu.</p>}
-      {(charts[sheet]?.length ?? 0) > 0 && (
-        <div className="charts" aria-label="Biểu đồ trong sheet">
-          {charts[sheet].map((ch, i) => <ChartView key={i} chart={ch} wb={wb} sheet={sheet} evaluate={evaluator.cell} />)}
+      {!excelLocation && range.e.r >= MAX_ROWS && <p className="hint">{tr("Chỉ hiển thị")} {MAX_ROWS} {tr("dòng đầu.")}</p>}
+      {!!sheetCharts?.length && (
+        <div className="charts" aria-label={tr("Biểu đồ trong sheet")}>
+          {sheetCharts.map((ch, i) => <ChartView key={i} chart={ch} wb={wb} sheet={sheet} evaluate={evaluator.cell} />)}
         </div>
       )}
     </div>
@@ -324,59 +516,88 @@ function XlsxView({ file, reloadKey, diff, selection, onSelect, onEdited }: Prop
 
 // ---------- Word (bản in) ----------
 
-function DocxPrint({ file, reloadKey }: Props) {
+export function DocxPrint({ file, reloadKey, workspaceId, revision }: {
+  file: Pick<OfficeFile, "id">; reloadKey: number; workspaceId?: string; revision?: string;
+}) {
+  const { t: tr } = useLocale();
   const ref = useRef<HTMLDivElement>(null);
+  const [error, setError] = useState(false);
   useEffect(() => {
-    fetch(api.fileContentUrl(file.id))
-      .then((r) => r.blob())
-      .then((b) => ref.current && renderAsync(b, ref.current, undefined, { inWrapper: true }))
-      .then(() => api.equations(file.id))
-      .then((eqs) => ref.current && eqs.length && replaceDocxMath(ref.current, eqs))
-      .catch(() => undefined); // công thức vẽ lại thất bại: vẫn còn bản của docx-preview
-  }, [file.id, reloadKey]);
-  return <div ref={ref} className="docx-print" />;
+    let active = true;
+    setError(false);
+    const url = workspaceId ? api.workspaceContentUrl(workspaceId, file.id, revision) : api.fileContentUrl(file.id);
+    fetch(url).then((r) => { if (r.ok === false) throw new Error(String(r.status)); return r.blob(); })
+      .then(async (blob) => {
+        const sheet = document.createElement("div");
+        await renderAsync(blob, sheet, undefined, { inWrapper: true });
+        if (!active) return;
+        ref.current?.replaceChildren(...sheet.childNodes);
+        const eqs = await (workspaceId && revision ? api.workspaceEquations(workspaceId, file.id, revision)
+          : api.equations(file.id)).catch(() => []);
+        if (active && ref.current && eqs.length) replaceDocxMath(ref.current, eqs);
+      })
+      .catch(() => { if (active) setError(true); });
+    return () => { active = false; };
+  }, [file.id, reloadKey, workspaceId, revision]);
+  return <>{error && <p role="alert">{tr("Không dựng được bản in.")}</p>}<div ref={ref} className="docx-print" /></>;
 }
 
 // ---------- PowerPoint: ảnh slide (LibreOffice) hoặc dàn ý ----------
 
 function SlidesView(p: Props) {
+  const { t: tr } = useLocale();
   const { file, reloadKey, diff, selection, onSelect } = p;
+  const selectSlide = useCallback((index: number) => onSelect({ file: file.name, slides: [index] }), [file.name, onSelect]);
   const [pages, setPages] = useState<{ available: boolean; pages: number; version?: number } | null>(null);
+  const [slides, setSlides] = useState<{ index: number; shapes: { text?: string }[] }[] | null>(null);
   useEffect(() => {
-    setPages(null);
-    api.pages(file.id).then(setPages).catch(() => setPages({ available: false, pages: 0 }));
+    let current = true;
+    api.pages(file.id).then(async (result) => {
+      if (current) setPages(result);
+      if (!result.available) {
+        const outline = await api.outline(file.id);
+        if (current) setSlides(outline.slides ?? []);
+      }
+    }).catch(() => {
+      if (current) { setPages({ available: false, pages: 0 }); setSlides([]); }
+    });
+    return () => { current = false; };
   }, [file.id, reloadKey]);
-  if (!pages) return <p className="hint">Đang dựng ảnh slide…</p>;
-  if (!pages.available) return <OutlineView {...p} />;
+  if (!pages || (!pages.available && !slides)) return <p className="hint">{tr("Đang dựng ảnh slide…")}</p>;
 
-  const chosen = selection?.slides ?? [];
-  const changed = new Set((diff?.slides ?? []).map((d) => d.index));
-  const toggle = (i: number, multi: boolean) => {
-    const next = multi ? (chosen.includes(i) ? chosen.filter((x) => x !== i) : [...chosen, i].sort((a, b) => a - b))
-      : chosen.length === 1 && chosen[0] === i ? [] : [i];
-    onSelect(next.length ? { file: file.name, slides: next } : null);
-  };
-  return (
-    <ol className="slides">
-      {Array.from({ length: pages.pages }, (_, i) => (
-        <li key={i} className={`${chosen.includes(i) ? "sel" : ""} ${changed.has(i) ? "changed" : ""}`}
-          onClick={(e) => toggle(i, e.ctrlKey || e.metaKey)}>
-          <img src={api.pageUrl(file.id, i, pages.version ?? 0)} alt={`Slide ${i + 1}`} loading="lazy" />
-          <small>Slide {i + 1}</small>
-        </li>
-      ))}
-    </ol>
-  );
+  return <SlideViewer
+    slides={pages.available ? Array.from({ length: pages.pages }, (_, index) => ({ index, shapes: [] })) : slides ?? []}
+    imageUrl={pages.available ? (index) => api.pageUrl(file.id, index, pages.version ?? 0) : undefined}
+    initialIndex={selection?.slides?.[0]}
+    changed={diff?.slides?.map((item) => item.index)}
+    onSlide={selectSlide}
+    onAdd={async () => {
+      const index = await api.addSlide(file.id);
+      p.onEdited?.({});
+      return index;
+    }}
+  />;
 }
 
 // ---------- Word / PowerPoint (dàn ý, chọn đoạn/slide) ----------
 
-function OutlineView({ file, reloadKey, diff, selection, onSelect }: Props) {
+function OutlineView({ file, reloadKey, diff, selection, onSelect, location, onQuickAction }: Props) {
+  const { t: tr } = useLocale();
   const [outline, setOutline] = useState<any>(null);
+  const wordLocation = location?.kind === "docx" ? location : null;
+  const currentOutline = wordLocation?.outline ?? outline;
   useEffect(() => {
-    api.outline(file.id).then(setOutline);
+    let cancelled = false;
+    api.outline(file.id).then((data) => { if (!cancelled) setOutline(data); });
+    return () => { cancelled = true; };
   }, [file.id, reloadKey]);
-  if (!outline) return <p className="hint">Đang tải…</p>;
+  useEffect(() => {
+    if (!wordLocation) return;
+    const row = document.getElementById(`word-paragraph-${wordLocation.paragraph}`);
+    row?.scrollIntoView?.({ block: "nearest" });
+    row?.focus({ preventScroll: true });
+  }, [wordLocation]);
+  if (!currentOutline) return <p className="hint">{tr("Đang tải…")}</p>;
 
   const key = file.kind === "docx" ? "paragraphs" : "slides";
   const chosen: number[] = selection?.[key] ?? [];
@@ -394,11 +615,11 @@ function OutlineView({ file, reloadKey, diff, selection, onSelect }: Props) {
 
   const items: { index: number; label: string; body: string }[] =
     file.kind === "docx"
-      ? outline.paragraphs.map((p: any) => ({ index: p.index, label: p.style, body: p.text || "(đoạn trống)" }))
-      : outline.slides.map((s: any) => ({
+      ? currentOutline.paragraphs.map((p: any) => ({ index: p.index, label: p.style, body: p.text || tr("(đoạn trống)") }))
+      : currentOutline.slides.map((s: any) => ({
           index: s.index,
           label: `Slide ${s.index + 1} · ${s.layout}`,
-          body: s.shapes.map((sh: any) => sh.text).filter(Boolean).join("\n") || "(không có chữ)",
+          body: s.shapes.map((sh: any) => sh.text).filter(Boolean).join("\n") || tr("(không có chữ)"),
         }));
 
   return (
@@ -406,11 +627,24 @@ function OutlineView({ file, reloadKey, diff, selection, onSelect }: Props) {
       {items.map((it) => (
         <li
           key={it.index}
-          className={`${chosen.includes(it.index) ? "sel" : ""} ${changed.has(it.index) ? "changed" : ""}`}
+          id={file.kind === "docx" ? `word-paragraph-${it.index}` : undefined}
+          tabIndex={file.kind === "docx" ? 0 : undefined}
+          className={`${chosen.includes(it.index) ? "sel" : ""} ${changed.has(it.index) ? "changed" : ""} ${wordLocation?.paragraph === it.index ? "source-target" : ""}`}
           onClick={(e) => toggle(it.index, e.ctrlKey || e.metaKey)}
+          onKeyDown={(e) => {
+            if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
+              e.preventDefault();
+              toggle(it.index, e.ctrlKey || e.metaKey);
+            }
+          }}
         >
           <small>{it.label}</small>
           <div><MathText text={it.body} /></div>
+          {file.kind === "docx" && onQuickAction && chosen.at(-1) === it.index &&
+            <SelectionActions kind="docx" onAction={onQuickAction} onDismiss={() => {
+              onSelect(null);
+              document.getElementById(`word-paragraph-${it.index}`)?.focus();
+            }} />}
         </li>
       ))}
     </ol>
