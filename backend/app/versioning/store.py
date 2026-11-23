@@ -9,6 +9,7 @@ storage/<session_id>/assets/                       ảnh người dùng gửi k�
 - Khôi phục từ lịch sử tạo PHIÊN BẢN MỚI (chép nội dung bản cũ) → lần khôi phục cũng hoàn tác được.
 - Chỉ giữ `max_generations` thế hệ gần nhất.
 """
+import hashlib
 import os
 import re
 import shutil
@@ -16,6 +17,7 @@ import time
 import uuid
 from pathlib import Path
 
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from ..config import get_settings
@@ -25,6 +27,22 @@ from . import diff as difflib_
 ALLOWED_KINDS = {"xlsx", "docx", "pptx"}
 REPLACE_RETRIES = 8
 _SAFE_NAME = re.compile(r"[^\w.\- ()]", re.UNICODE)
+
+
+class RevisionConflict(Exception):
+    pass
+
+
+def revision(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def lock_file(db: Session, f: File) -> None:
+    if db.get_bind().dialect.name == "sqlite":
+        db.execute(update(File).where(File.id == f.id).values(current_version=File.current_version))
+    else:
+        db.execute(select(File.id).where(File.id == f.id).with_for_update()).scalar_one()
+    db.refresh(f)
 
 
 def replace_file(src: Path, dst: Path) -> None:
@@ -138,12 +156,18 @@ def current_snapshot(f: File) -> Path:
     return version_path(f, f.current_version)
 
 
-def apply_change(db: Session, f: File, new_content: Path, source: str, turn_id: str | None) -> tuple[int, dict, str]:
+def apply_change(db: Session, f: File, new_content: Path, source: str, turn_id: str | None,
+                 expected_revision: str | None = None) -> tuple[int, dict, str]:
     """Đưa tệp tạm `new_content` thành bản làm việc và ghi phiên bản. Trả về (số phiên bản, diff gộp, tóm tắt).
 
     Cùng turn với phiên bản hiện tại (và đó là bản mới nhất) → ghi đè phiên bản đó, diff tính từ bản trước turn.
     """
-    replace_file(new_content, working_path(f))
+    lock_file(db, f)
+    path = working_path(f)
+    if expected_revision is not None and revision(path.read_bytes()) != expected_revision:
+        db.rollback()
+        raise RevisionConflict("Tệp đã đổi. Hãy tải lại và thử lại.")
+    replace_file(new_content, path)
     cur = _current(f)
     latest = max(v.number for v in f.versions)
     same_turn = turn_id is not None and cur.turn_id == turn_id and cur.number == latest and cur.source != "upload"
@@ -192,12 +216,15 @@ def _prune(f: File) -> None:
 
 
 def _move_to(db: Session, f: File, number: int) -> None:
-    shutil.copy2(version_path(f, number), working_path(f))
+    tmp = scratch_path(f.session_id, f.kind)
+    shutil.copy2(version_path(f, number), tmp)
+    replace_file(tmp, working_path(f))
     f.current_version = number
     db.commit()
 
 
 def undo(db: Session, f: File) -> None:
+    lock_file(db, f)
     prev = _previous(f, f.current_version)
     if prev is None:
         raise ValueError("Không còn thay đổi nào để hoàn tác")
@@ -205,6 +232,7 @@ def undo(db: Session, f: File) -> None:
 
 
 def redo(db: Session, f: File) -> None:
+    lock_file(db, f)
     nxt = _next(f, f.current_version)
     if nxt is None:
         raise ValueError("Không còn thay đổi nào để làm lại")
@@ -213,6 +241,7 @@ def redo(db: Session, f: File) -> None:
 
 def restore(db: Session, f: File, number: int) -> int:
     """Khôi phục nội dung phiên bản `number` thành một phiên bản MỚI (hoàn tác được)."""
+    lock_file(db, f)
     if not any(v.number == number for v in f.versions):
         raise ValueError("Không có phiên bản này (có thể đã bị xoá do vượt số thế hệ lưu giữ)")
     if number == f.current_version:
@@ -236,7 +265,11 @@ def undo_turn(db: Session, session_id: str, exclude_turn: str | None = None) -> 
     last_turn = max(candidates, key=lambda vf: vf[0].created_at)[0].turn_id
     undone = []
     for v, f in candidates:
-        if v.turn_id == last_turn and _previous(f, v.number):
-            undo(db, f)
+        if v.turn_id != last_turn:
+            continue
+        lock_file(db, f)
+        current = _current(f)
+        if current.turn_id == last_turn and (previous := _previous(f, current.number)):
+            _move_to(db, f, previous.number)
             undone.append(f)
     return undone
