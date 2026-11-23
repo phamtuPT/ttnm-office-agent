@@ -1,3 +1,4 @@
+import { useLocale } from "../locale";
 import * as XLSX from "xlsx";
 
 /** Thông tin biểu đồ do backend đọc từ tệp (excel_inspect → sheets[].charts). */
@@ -44,19 +45,20 @@ export function readRange(wb: XLSX.WorkBook, ref: string | null, fallbackSheet: 
 }
 
 export function ChartView({ chart, wb, sheet, evaluate }: { chart: ChartInfo; wb: XLSX.WorkBook; sheet: string; evaluate?: Evaluate }) {
+  const { t: tr } = useLocale();
   const series = chart.series.map((s, i) => ({
-    name: String(readRange(wb, s.name, sheet, evaluate)[0] ?? `Chuỗi ${i + 1}`),
+    name: String(readRange(wb, s.name, sheet, evaluate)[0] ?? tr("Chuỗi {0}", i + 1)),
     values: readRange(wb, s.values, sheet, evaluate).map((v) => (typeof v === "number" ? v : Number(v) || 0)),
     color: COLORS[i % COLORS.length],
   }));
   const n = Math.max(0, ...series.map((s) => s.values.length));
   const cats = readRange(wb, chart.series[0]?.categories ?? null, sheet, evaluate).map((c, i) => String(c ?? i + 1));
   const labels = Array.from({ length: n }, (_, i) => cats[i] ?? String(i + 1));
-  const title = chart.title || "Biểu đồ";
+  const title = chart.title || tr("Biểu đồ");
   const hasFormulaGaps = chart.series.some((s) => readRange(wb, s.values, sheet, evaluate).some((v) => v === null));
 
   return (
-    <figure className="chart-card" aria-label={`${title}: biểu đồ ${chart.type}`}>
+    <figure className="chart-card" aria-label={tr("{0}: biểu đồ {1}", title, chart.type)}>
       <h4>{title} <span className="dim mono" style={{ fontSize: 11 }}>{chart.type} · {chart.anchor}</span></h4>
       <svg viewBox={`0 0 ${W} ${H}`} role="img">
         {chart.type === "pie" ? <Pie values={series[0]?.values ?? []} labels={labels} /> :
@@ -67,7 +69,7 @@ export function ChartView({ chart, wb, sheet, evaluate }: { chart: ChartInfo; wb
           <span key={s.name}><i style={{ background: s.color }} />{s.name}</span>
         ))}
       </div>
-      {hasFormulaGaps && <p className="hint">Ô công thức chưa có giá trị đã tính — mở bằng Excel để xem số chính xác.</p>}
+      {hasFormulaGaps && <p className="hint">{tr("Ô công thức chưa có giá trị đã tính — mở bằng Excel để xem số chính xác.")}</p>}
     </figure>
   );
 }
