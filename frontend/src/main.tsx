@@ -1,13 +1,24 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-// Font Inter Tight tự host (không gọi Google Fonts) — chạy được khi offline và không lộ IP người dùng.
-// Bản variable có đủ độ đậm 100–900 và bộ ký tự tiếng Việt; mã và nhật ký dùng monospace hệ thống.
+// Font giao diện tự host, tải theo bộ ký tự của phông đang dùng.
 import "@fontsource-variable/inter-tight";
+import "@fontsource-variable/roboto";
+import "@fontsource-variable/open-sans";
+import "@fontsource-variable/montserrat";
+import "@fontsource-variable/inter";
+import "@fontsource-variable/noto-sans";
+import "@fontsource-variable/roboto-condensed";
+import "@fontsource-variable/source-sans-3";
+import "@fontsource-variable/nunito";
+import "@fontsource-variable/raleway";
+import "@fontsource-variable/work-sans";
 import App from "./App";
+import { loadLocale } from "./locale";
 import "./styles.css";
 import { applyTheme, loadTheme } from "./theme";
 
 applyTheme(loadTheme());
+document.documentElement.lang = loadLocale();
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
