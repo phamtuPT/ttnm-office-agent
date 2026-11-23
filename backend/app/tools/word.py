@@ -277,3 +277,70 @@ def word_insert_table(args: TableArgs, ctx: ToolCtx) -> dict:
     return {"table": f"{len(args.rows)}x{ncols}"}
 
 
+def _replace_in_paragraph(p, find: str, repl: str, match_case: bool) -> int:
+    """Thay trong từng run để giữ định dạng; chuỗi nằm vắt qua nhiều run thì gộp vào run đầu."""
+    def norm(s):
+        return s if match_case else s.lower()
+    count = 0
+    for r in p.runs:
+        if norm(find) in norm(r.text):
+            n = norm(r.text).count(norm(find))
+            if match_case:
+                r.text = r.text.replace(find, repl)
+            else:
+                out, src, i = [], r.text, 0
+                while (j := src.lower().find(find.lower(), i)) != -1:
+                    out += [src[i:j], repl]
+                    i = j + len(find)
+                r.text = "".join(out) + src[i:]
+            count += n
+    if count == 0 and norm(find) in norm(p.text) and p.runs:  # vắt qua nhiều run
+        text = p.text
+        n = norm(text).count(norm(find))
+        if match_case:
+            text = text.replace(find, repl)
+        else:
+            out, i = [], 0
+            while (j := text.lower().find(find.lower(), i)) != -1:
+                out += [text[i:j], repl]
+                i = j + len(find)
+            text = "".join(out) + text[i:]
+        p.runs[0].text = text
+        for r in p.runs[1:]:
+            r._r.getparent().remove(r._r)
+        count += n
+    return count
+
+
+def _all_paragraphs(doc):
+    yield from doc.paragraphs
+    for t in doc.tables:
+        for row in t.rows:
+            for cell in row.cells:
+                yield from cell.paragraphs
+
+
+class ReplaceItem(BaseModel):
+    find: str
+    replace: str
+
+
+class FindReplaceArgs(BaseModel):
+    file: str = FILE
+    items: list[ReplaceItem] = Field(description="Các cặp tìm → thay, áp dụng theo thứ tự")
+    match_case: bool = False
+
+
+@tool("word_find_replace", "Tìm và thay hàng loạt trong toàn tài liệu (cả trong bảng), giữ định dạng chữ.",
+      FindReplaceArgs, kind="docx", writes=True)
+def word_find_replace(args: FindReplaceArgs, ctx: ToolCtx) -> dict:
+    doc = Document(ctx.path)
+    paras = list(_all_paragraphs(doc))
+    if ctx.selection and ctx.selection.paragraphs is not None:
+        paras = [p for i, p in enumerate(doc.paragraphs) if i in ctx.selection.paragraphs]
+    counts = {it.find: sum(_replace_in_paragraph(p, it.find, it.replace, args.match_case) for p in paras)
+              for it in args.items if it.find}
+    doc.save(ctx.path)
+    return {"replaced": counts}
+
+
