@@ -407,3 +407,32 @@ def word_rewrite_paragraphs(args: RewriteArgs, ctx: ToolCtx) -> dict:
     return {"rewritten": len(args.items)}
 
 
+class CommentItem(BaseModel):
+    index: int = Field(description="Chỉ số đoạn được nhận xét")
+    comment: str = Field(description="Nội dung nhận xét")
+
+
+class CommentArgs(BaseModel):
+    file: str = FILE
+    items: list[CommentItem] = Field(description="Các nhận xét — gộp TẤT CẢ nhận xét vào một lần gọi")
+
+
+@tool("word_add_comment", "Thêm Comment (nhận xét bên lề) vào các đoạn — dùng khi rà soát tài liệu. "
+      "Đoạn vừa được đề xuất sửa vẫn nhận xét được.", CommentArgs, kind="docx", writes=True)
+def word_add_comment(args: CommentArgs, ctx: ToolCtx) -> dict:
+    from docx.text.run import Run
+
+    if not args.items:
+        raise ToolError("Cần ít nhất một nhận xét")
+    doc = Document(ctx.path)
+    for it in args.items:
+        p = _paragraph(doc, it.index)
+        # Gồm cả run nằm trong <w:ins>/<w:del> của Track Changes (p.runs bỏ qua chúng)
+        runs = [Run(r, p) for r in p._p.iter(qn("w:r"))]
+        if not runs:
+            raise ToolError(f"Đoạn {it.index} trống, không gắn nhận xét được")
+        doc.add_comment(runs, text=it.comment, author=AUTHOR, initials="AI")
+    doc.save(ctx.path)
+    return {"commented": [it.index for it in args.items]}
+
+
