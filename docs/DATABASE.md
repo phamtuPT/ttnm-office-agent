@@ -1,0 +1,110 @@
+# Cơ sở dữ liệu
+
+**PostgreSQL** (17 trong Docker, driver psycopg 3), SQLAlchemy 2, migration bằng **Alembic**. Địa chỉ CSDL lấy từ
+`DATABASE_URL`; để trống thì dùng SQLite `storage/app.db` (chỉ để thử nhanh, test mặc định cũng chạy trên SQLite).
+Định nghĩa: `backend/app/db.py` · migration: `backend/app/migrations/versions/`.
+
+Lý do chọn PostgreSQL: nhiều phiên WebSocket ghi cùng lúc (SQLite chỉ cho một người ghi), chạy được nhiều tiến trình
+backend, có JSON/tìm kiếm toàn văn khi cần. Tệp Office **không** nằm trong CSDL mà ở `storage/` (xem dưới).
+
+### Chạy PostgreSQL
+
+| Cách | Lệnh | `DATABASE_URL` |
+|---|---|---|
+| Docker (demo) | `docker compose up --build` | compose tự đặt từ `POSTGRES_PASSWORD` trong `.env` |
+| Docker, backend chạy tay | `docker compose up -d db` | `postgresql://office:<POSTGRES_PASSWORD>@localhost:5432/office_agent` |
+| Không có Docker | `python scripts/dev_postgres.py` (trong `backend/`, gói `pgserver` ở requirements-dev) | `postgresql://office@localhost:5432/office_agent` |
+
+`dev_postgres.py` dùng bản PostgreSQL 16 đóng gói sẵn, dữ liệu ở `storage/pgdata`, chỉ nghe trên localhost, không mật
+khẩu → chỉ để phát triển. `stop` / `status` để dừng / xem trạng thái.
+
+### Migration
+
+Backend tự chạy `alembic upgrade head` khi khởi động. CSDL cũ tạo bằng `create_all` (chưa có bảng `alembic_version`)
+được đánh dấu là bản `0001` rồi nâng tiếp. Đổi schema:
+
+```bash
+cd backend
+# sửa model trong app/db.py rồi
+alembic revision --autogenerate -m "them cot x"     # kiểm tra lại tệp sinh ra trong app/migrations/versions/
+alembic upgrade head
+```
+
+`tests/test_db.py` hỏng nếu model và migration lệch nhau (quên tạo migration).
+
+### Chuyển dữ liệu từ SQLite cũ
+
+```bash
+cd backend
+python scripts/sqlite_to_postgres.py storage/app.db   # DATABASE_URL trỏ tới Postgres, CSDL đích phải trống
+```
+
+Giờ trong SQLite (không múi giờ) được coi là UTC; ký tự NUL bị bỏ vì Postgres không nhận.
+
+### Test trên PostgreSQL
+
+```bash
+TEST_DATABASE_URL=postgresql://office@localhost:5432/postgres python -m pytest
+```
+
+Mỗi lượt chạy tạo CSDL `test_<ngẫu nhiên>` riêng và xoá khi xong.
+
+### Khác biệt cần nhớ khi viết code
+
+- Postgres **kiểm tra độ dài** `String(n)` và **khoá ngoại** (SQLite bỏ qua) → cắt chuỗi trước khi ghi; xoá bản ghi con
+  trước bản ghi cha. SQLite ở đây cũng bật `foreign_keys=ON` để lỗi lộ ra sớm.
+- Chuỗi không được chứa ký tự NUL (`\x00`).
+- Cột giờ là `timestamptz`; Postgres trả về giờ có múi giờ, SQLite thì không (`api/deps.py: iso()` xử lý cả hai).
+
+```
+chat_sessions 1──* turns            (mỗi yêu cầu của người dùng)
+              1──* messages ──> turn
+              1──* files 1──* file_versions ──> turn
+              1──* tool_calls ──> turn
+users 1──* chat_sessions            (chỉ khi AUTH_ENABLED; null = chế độ một người)
+      1──* auth_tokens              (phiên đăng nhập)
+sus_responses                       (phiếu SUS, đề xuất mục 8.2)
+app_settings                        (cài đặt đổi lúc chạy)
+```
+
+| Bảng | Cột chính | Ghi chú |
+|---|---|---|
+| `chat_sessions` | `id`, `title`, `pii_map` | `pii_map`: nhãn ⟦EMAIL_1⟧ → giá trị thật, không bao giờ gửi cho LLM |
+| `turns` | `request`, `status`, `provider`, `model`, `steps`, `tool_calls`, `tool_errors`, `first_token_ms`, `duration_ms`, `input_tokens`, `output_tokens`, `error` | Chỉ số kỹ thuật mục 8.3 của đề xuất |
+| `messages` | `turn_id`, `seq`, `role` (user/model/tool), `text`, `fmt`, `raw` | `raw` = nội dung gốc gửi LLM theo định dạng `fmt` (gemini/openai/mock), **giữ nguyên** (thought_signature). `text` = bản hiển thị đã bỏ ẩn danh |
+| `files` | `name`, `kind`, `current_version` | Tên duy nhất trong phiên |
+| `file_versions` | `number`, `turn_id`, `source`, `summary`, `diff` | Một phiên bản / yêu cầu. `source`: `upload`, `restore` hoặc tên các tool |
+| `tool_calls` | `turn_id`, `name`, `args`, `ok`, `result`, `duration_ms` | Nhật ký để đo độ chính xác gọi tool |
+| `app_settings` | `key`, `value` | Nhà cung cấp, model, khoá API (khoá lưu cục bộ, API không trả về) |
+| `users` | `email` (duy nhất), `name`, `password_hash`, `is_admin` | Chỉ dùng khi `AUTH_ENABLED=true`. Mật khẩu băm scrypt có muối; người đăng ký đầu tiên là quản trị |
+| `auth_tokens` | `token_hash`, `user_id`, `expires_at` | Lưu SHA-256 của token trong cookie `oa_session` (lộ CSDL cũng không dùng lại được) |
+| `sus_responses` | `participant`, `answers` (10 số 1–5), `score` (0–100), `comment` | Mã người tham gia, không cần tên thật |
+| `chat_sessions.user_id` | | Chủ phiên; người khác nhận 404 như phiên không tồn tại |
+
+## Lưu tệp trên đĩa
+
+```
+storage/<session_id>/files/<tên tệp>                    bản làm việc (workspace)
+storage/<session_id>/files/.tmp-*                       tệp tạm khi tool đang ghi (ghi nguyên tử)
+storage/<session_id>/versions/<file_id>/v<n>.ext        thế hệ sao lưu (.history), tối đa 20
+storage/<session_id>/assets/anh-<n>.jpg|png             ảnh người dùng gửi (đã chuẩn hoá)
+storage/<session_id>/renders/<file_id>/v<n>/page-*.png  ảnh trang/slide (cache theo phiên bản)
+```
+
+## Truy vấn cho báo cáo đánh giá (mục 8.3)
+
+```sql
+-- Điểm SUS trung bình (mục tiêu ≥ 70)
+SELECT COUNT(*) AS so_phieu, AVG(score) AS sus_tb, STDDEV(score) AS do_lech FROM sus_responses;
+
+-- Độ trễ, số bước, tỉ lệ hoàn thành theo model
+SELECT provider, model, COUNT(*) AS so_yeu_cau,
+       AVG((status = 'done')::int) AS ti_le_xong,
+       AVG(first_token_ms) AS token_dau_ms, AVG(duration_ms) AS tong_ms,
+       AVG(steps) AS so_buoc_tb, SUM(input_tokens) AS token_vao, SUM(output_tokens) AS token_ra
+FROM turns GROUP BY provider, model;
+
+-- Độ chính xác gọi tool (tool call hợp lệ, đúng tham số / tổng)
+SELECT name, COUNT(*) AS so_lan, AVG(ok::int) AS ti_le_ok, AVG(duration_ms) AS ms_tb
+FROM tool_calls GROUP BY name ORDER BY so_lan DESC;
+```
