@@ -294,3 +294,54 @@ def excel_conditional_format(args: ConditionalArgs, ctx: ToolCtx) -> dict:
     return {"applied": args.range}
 
 
+class ChartArgs(BaseModel):
+    file: str = FILE
+    sheet: str = SHEET
+    chart_type: Literal["column", "bar", "line", "pie"] = Field(description="column=cột đứng, bar=thanh ngang")
+    data_range: str = Field(description="Vùng dữ liệu GỒM dòng tiêu đề, có thể nhiều cột (mỗi cột một chuỗi), ví dụ B1:C13")
+    categories_range: str | None = Field(None, description="Vùng nhãn trục X KHÔNG gồm tiêu đề, ví dụ A2:A13")
+    title: str = ""
+    anchor: str = Field("H2", description="Ô đặt góc trên trái biểu đồ")
+    x_title: str | None = None
+    y_title: str | None = None
+    error_range: str | None = Field(None, description="Vùng chứa độ lớn thanh sai số (±) cho chuỗi đầu tiên, "
+                                                       "cùng số ô với dữ liệu, KHÔNG gồm tiêu đề, ví dụ C2:C13")
+
+
+@tool("excel_add_chart", "Thêm biểu đồ Excel GỐC gắn với vùng ô (sửa số liệu thì biểu đồ tự cập nhật), "
+      "dùng bảng màu thân thiện với người mù màu.", ChartArgs, kind="xlsx", writes=True)
+def excel_add_chart(args: ChartArgs, ctx: ToolCtx) -> dict:
+    wb = _load(ctx)
+    ws = _sheet(wb, args.sheet)
+    _bounds(args.data_range)
+    q = f"'{args.sheet}'!"
+    chart = {"column": BarChart, "bar": BarChart, "line": LineChart, "pie": PieChart}[args.chart_type]()
+    if args.chart_type in ("column", "bar"):
+        chart.type = "col" if args.chart_type == "column" else "bar"
+    chart.add_data(Reference(ws, range_string=q + args.data_range), titles_from_data=True)
+    if args.categories_range:
+        _bounds(args.categories_range)
+        chart.set_categories(Reference(ws, range_string=q + args.categories_range))
+    if args.title:
+        chart.title = args.title
+    if args.chart_type != "pie":
+        if args.x_title:
+            chart.x_axis.title = args.x_title
+        if args.y_title:
+            chart.y_axis.title = args.y_title
+        for i, s in enumerate(chart.series):
+            color = CHART_COLORS[i % len(CHART_COLORS)]
+            s.graphicalProperties.solidFill = color
+            s.graphicalProperties.line.solidFill = color
+        if args.error_range:
+            _bounds(args.error_range)
+            chart.series[0].errBars = ErrorBars(
+                errDir="y", errBarType="both", errValType="cust",
+                plus=NumDataSource(numRef=NumRef(f=q + args.error_range)),
+                minus=NumDataSource(numRef=NumRef(f=q + args.error_range)))
+    chart.width, chart.height = 16, 8
+    ws.add_chart(chart, args.anchor)
+    wb.save(ctx.path)
+    return {"chart": args.chart_type, "series": len(chart.series), "anchor": args.anchor}
+
+
