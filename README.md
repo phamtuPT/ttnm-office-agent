@@ -105,3 +105,8 @@ Phiếu SUS cho buổi thử nghiệm với người dùng: mở `http://localho
 ## Giấy phép
 
 Apache 2.0 — xem [LICENSE](LICENSE).
+# Phần việc của Thức
+
+Hướng dẫn chạy công cụ Office và xuất tệp mẫu nằm trong [OFFICE_TOOLS.md](docs/thuc/OFFICE_TOOLS.md).
+Xem [bàn giao](docs/thuc/HANDOFF.md), [kết quả kiểm thử tại repo này](docs/thuc/VALIDATION.md) và [nguồn mã nhập](docs/SOURCE.md).
+
