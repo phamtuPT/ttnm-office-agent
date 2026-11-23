@@ -127,3 +127,86 @@ def word_inspect(args: InspectArgs, ctx: ToolCtx) -> dict:
             "paragraphs": items}
 
 
+class ReplaceArgs(BaseModel):
+    file: str = FILE
+    index: int = Field(description="Chỉ số đoạn cần thay (từ 0)")
+    text: str = Field(description="Nội dung mới của cả đoạn. Công thức toán viết LaTeX: $...$ trong dòng, "
+                                  "cả đoạn là $$...$$ (công thức riêng dòng)")
+
+
+@tool("word_replace_paragraph", "Thay toàn bộ nội dung một đoạn văn, giữ định dạng của run đầu tiên. "
+      "$...$ / $$...$$ thành công thức toán Word thật.", ReplaceArgs, kind="docx", writes=True)
+def word_replace_paragraph(args: ReplaceArgs, ctx: ToolCtx) -> dict:
+    _check_selection(ctx, args.index)
+    doc = Document(ctx.path)
+    write_paragraph(_paragraph(doc, args.index), args.text)
+    doc.save(ctx.path)
+    return {"replaced": args.index}
+
+
+class ParagraphSpec(BaseModel):
+    text: str = Field(description="Nội dung; công thức toán viết LaTeX $...$ hoặc cả đoạn $$...$$")
+    style: str | None = Field(None, description="'Title', 'Heading 1'..'Heading 3', 'List Bullet', 'List Number'; "
+                                                "bỏ trống = Normal")
+
+
+class InsertArgs(BaseModel):
+    file: str = FILE
+    after_index: int = Field(description="Chèn sau đoạn này; -1 để chèn lên đầu tài liệu")
+    paragraphs: list[ParagraphSpec] = Field(
+        description="Các đoạn chèn theo thứ tự — gộp TẤT CẢ đoạn cần chèn vào MỘT lần gọi. Công thức toán viết "
+                    "LaTeX: $...$ trong dòng; cả đoạn là $$...$$ → công thức riêng dòng, căn giữa")
+
+
+@tool("word_insert_paragraph", "Chèn một hoặc nhiều đoạn văn liên tiếp (đề mục, danh sách, công thức toán "
+      "$...$ / $$...$$). Tài liệu trống thì nội dung bắt đầu từ đoạn đầu tiên.", InsertArgs, kind="docx", writes=True)
+def word_insert_paragraph(args: InsertArgs, ctx: ToolCtx) -> dict:
+    if not args.paragraphs:
+        raise ToolError("Cần ít nhất một đoạn")
+    _check_selection(ctx, args.after_index)
+    doc = Document(ctx.path)
+    paras = doc.paragraphs
+    # Tài liệu mới chỉ có một đoạn trống → điền vào đó thay vì để lại dòng trống thừa
+    blank = len(paras) == 1 and not para_markup(paras[0]).strip() and not doc.tables
+    prev = None  # đoạn vừa chèn: đoạn sau nối tiếp nó
+    for i, spec in enumerate(args.paragraphs):
+        try:
+            if i == 0 and not paras:
+                para = doc.add_paragraph("")  # tài liệu chưa có đoạn nào: after_index nào cũng là đầu tài liệu
+            elif i == 0 and blank:
+                para = paras[0]
+            elif i == 0 and args.after_index == -1:
+                para = paras[0].insert_paragraph_before("") if paras else doc.add_paragraph("")
+            else:
+                anchor = prev if prev is not None else _paragraph(doc, args.after_index)
+                new_p = OxmlElement("w:p")
+                anchor._p.addnext(new_p)
+                para = Paragraph(new_p, anchor._parent)
+            if spec.style:
+                para.style = spec.style
+        except KeyError:
+            raise ToolError(f"Tài liệu không có style '{spec.style}'")
+        write_paragraph(para, spec.text)
+        prev = para
+    doc.save(ctx.path)
+    return {"inserted_after": args.after_index, "paragraphs": len(args.paragraphs)}
+
+
+class CreateArgs(BaseModel):
+    file: str = Field(description="Tên tệp mới, đuôi .docx")
+    paragraphs: list[ParagraphSpec] = Field(description="Nội dung theo thứ tự")
+
+
+@tool("word_create_document", "Tạo tài liệu Word mới có đề mục, đoạn văn, danh sách, công thức toán.",
+      CreateArgs, kind="docx", creates=True)
+def word_create_document(args: CreateArgs, ctx: ToolCtx) -> dict:
+    doc = Document()
+    for p in args.paragraphs:
+        try:
+            write_paragraph(doc.add_paragraph("", p.style), p.text)
+        except KeyError:
+            raise ToolError(f"Không có style '{p.style}'")
+    doc.save(ctx.path)
+    return {"created": args.file, "paragraphs": len(args.paragraphs)}
+
+
