@@ -345,3 +345,20 @@ def excel_add_chart(args: ChartArgs, ctx: ToolCtx) -> dict:
     return {"chart": args.chart_type, "series": len(chart.series), "anchor": args.anchor}
 
 
+class DeleteSheetArgs(BaseModel):
+    file: str = FILE
+    sheet: str = SHEET
+
+
+@tool("excel_delete_sheet", "Xoá một sheet. Thao tác phá huỷ — người dùng sẽ được hỏi xác nhận.",
+      DeleteSheetArgs, kind="xlsx", writes=True, destructive=True)
+def excel_delete_sheet(args: DeleteSheetArgs, ctx: ToolCtx) -> dict:
+    wb = _load(ctx)
+    ws = _sheet(wb, args.sheet)
+    if len(wb.sheetnames) == 1:
+        raise ToolError("Không thể xoá sheet duy nhất của workbook")
+    wb.remove(ws)
+    wb.save(ctx.path)
+    return {"deleted": args.sheet}
+
+
