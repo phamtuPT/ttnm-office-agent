@@ -226,3 +226,71 @@ def excel_write_cells(args: WriteCellsArgs, ctx: ToolCtx) -> dict:
     return out
 
 
+class FormatArgs(BaseModel):
+    file: str = FILE
+    sheet: str = SHEET
+    range: str = Field(description="Vùng ô dạng A1:D20")
+    number_format: str | None = Field(None, description="Định dạng số Excel, ví dụ '#,##0' hoặc '0.00%'")
+    bold: bool | None = None
+    italic: bool | None = None
+    font_color: str | None = Field(None, description="Màu chữ hex RRGGBB, ví dụ FF0000")
+    fill_color: str | None = Field(None, description="Màu nền hex RRGGBB, ví dụ FFFF00")
+
+
+@tool("excel_format_range", "Định dạng một vùng ô: định dạng số, in đậm/nghiêng, màu chữ, màu nền.", FormatArgs,
+      kind="xlsx", writes=True)
+def excel_format_range(args: FormatArgs, ctx: ToolCtx) -> dict:
+    _check_selection(ctx, args.sheet, _range_refs(args.range))
+    wb = _load(ctx)
+    ws = _sheet(wb, args.sheet)
+    min_c, min_r, max_c, max_r = _bounds(args.range)
+    cells = [c for row in ws.iter_rows(min_row=min_r, max_row=max_r, min_col=min_c, max_col=max_c) for c in row]
+    for c in cells:
+        if args.number_format is not None:
+            c.number_format = args.number_format
+        if args.bold is not None or args.italic is not None or args.font_color:
+            font = copy(c.font)
+            if args.bold is not None:
+                font.bold = args.bold
+            if args.italic is not None:
+                font.italic = args.italic
+            if args.font_color:
+                font.color = args.font_color.lstrip("#")
+            c.font = font
+        if args.fill_color:
+            c.fill = PatternFill("solid", fgColor=args.fill_color.lstrip("#"))
+    wb.save(ctx.path)
+    return {"formatted": len(cells)}
+
+
+class ConditionalArgs(BaseModel):
+    file: str = FILE
+    sheet: str = SHEET
+    range: str = Field(description="Vùng áp dụng, ví dụ B2:D10")
+    operator: Literal["lessThan", "lessThanOrEqual", "greaterThan", "greaterThanOrEqual", "equal", "notEqual",
+                      "between"] = Field(description="Phép so sánh")
+    value: float | str = Field(description="Ngưỡng so sánh (giá trị dưới với 'between')")
+    value2: float | str | None = Field(None, description="Giá trị trên, chỉ dùng với 'between'")
+    font_color: str | None = Field(None, description="Màu chữ hex, ví dụ C00000")
+    fill_color: str | None = Field(None, description="Màu nền hex, ví dụ FFC7CE")
+
+
+@tool("excel_conditional_format", "Tô màu có điều kiện (ví dụ tô đỏ giá trị âm: operator=lessThan, value=0). "
+      "Tự cập nhật khi dữ liệu đổi.", ConditionalArgs, kind="xlsx", writes=True)
+def excel_conditional_format(args: ConditionalArgs, ctx: ToolCtx) -> dict:
+    _check_selection(ctx, args.sheet, _range_refs(args.range))
+    if not args.font_color and not args.fill_color:
+        raise ToolError("Cần ít nhất font_color hoặc fill_color")
+    formula = [str(args.value)] + ([str(args.value2)] if args.operator == "between" and args.value2 is not None else [])
+    if args.operator == "between" and len(formula) < 2:
+        raise ToolError("'between' cần value2")
+    wb = _load(ctx)
+    ws = _sheet(wb, args.sheet)
+    rule = CellIsRule(operator=args.operator, formula=formula,
+                      font=Font(color=args.font_color.lstrip("#")) if args.font_color else None,
+                      fill=PatternFill("solid", bgColor=args.fill_color.lstrip("#")) if args.fill_color else None)
+    ws.conditional_formatting.add(args.range, rule)
+    wb.save(ctx.path)
+    return {"applied": args.range}
+
+
