@@ -436,3 +436,65 @@ def word_add_comment(args: CommentArgs, ctx: ToolCtx) -> dict:
     return {"commented": [it.index for it in args.items]}
 
 
+def _tracked(tag: str, rid: int):
+    el = OxmlElement(tag)
+    el.set(qn("w:id"), str(rid))
+    el.set(qn("w:author"), AUTHOR)
+    el.set(qn("w:date"), datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
+    return el
+
+
+class SuggestItem(BaseModel):
+    index: int = Field(description="Chỉ số đoạn cần đề xuất sửa")
+    text: str = Field(description="Nội dung đề xuất thay cho cả đoạn")
+
+
+class SuggestArgs(BaseModel):
+    file: str = FILE
+    items: list[SuggestItem] = Field(description="Các đề xuất — gộp TẤT CẢ đề xuất vào một lần gọi")
+
+
+@tool("word_suggest_edit", "Đề xuất sửa các đoạn dưới dạng Track Changes (chữ cũ gạch đi, chữ mới chèn vào) để "
+      "người dùng Chấp nhận/Từ chối trong Word. Không sửa thẳng nội dung.", SuggestArgs, kind="docx", writes=True)
+def word_suggest_edit(args: SuggestArgs, ctx: ToolCtx) -> dict:
+    if not args.items:
+        raise ToolError("Cần ít nhất một đề xuất")
+    for it in args.items:
+        _check_selection(ctx, it.index)
+    doc = Document(ctx.path)
+    for it in args.items:
+        _suggest(doc, it.index, it.text)
+    doc.save(ctx.path)
+    return {"suggested": [it.index for it in args.items]}
+
+
+def _suggest(doc, index: int, text: str) -> None:
+    p = _paragraph(doc, index)
+    if _pending(p) is not None:
+        raise ToolError(f"Đoạn {index} đã có đề xuất sửa đang chờ duyệt — dùng word_add_comment để góp ý thêm")
+    if has_equations(p) or omml.has_math(text):
+        raise ToolError(f"Đoạn {index} có công thức toán — Track Changes không áp dụng cho công thức; "
+                        "dùng word_add_comment để góp ý, hoặc word_replace_paragraph nếu người dùng muốn sửa thẳng")
+    runs = list(p.runs)
+    if not runs:
+        raise ToolError(f"Đoạn {index} trống — dùng word_replace_paragraph thay vì đề xuất sửa")
+    base = 9000 + index * 10
+    deleted = _tracked("w:del", base)
+    runs[0]._r.addprevious(deleted)
+    for r in runs:
+        deleted.append(r._r)  # chuyển run cũ vào <w:del>, đổi w:t → w:delText
+        for t in r._r.findall(qn("w:t")):
+            t.tag = qn("w:delText")
+    inserted = _tracked("w:ins", base + 1)
+    new_r = copy.deepcopy(runs[0]._r)
+    for child in list(new_r):
+        if child.tag != qn("w:rPr"):
+            new_r.remove(child)
+    t = OxmlElement("w:t")
+    t.set(qn("xml:space"), "preserve")
+    t.text = text
+    new_r.append(t)
+    inserted.append(new_r)
+    deleted.addnext(inserted)
+
+
