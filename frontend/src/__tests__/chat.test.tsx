@@ -1,15 +1,15 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ChatPanel, describeSelection, isAnchor, toBlocks } from "../components/ChatPanel";
-import type { ChatItem } from "../types";
+import { api } from "../api";
+import type { ChatItem, QuickActionDraft, Source } from "../types";
 
-afterEach(cleanup);
+afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 const base = {
   sessionId: "s1",
   busy: false,
   connected: true,
-  activeFile: "dt.xlsx",
   selection: null,
   onClearSelection: () => {},
   onCancel: () => {},
@@ -39,13 +39,12 @@ describe("isAnchor", () => {
     expect(isAnchor({ file: "a.docx", paragraphs: [0] })).toBe(false);
   });
 
-  it("nhãn khác nhau cho ô đang chọn và vùng giới hạn", () => {
+  it("chip Excel chỉ hiện tọa độ và phân biệt thao tác bỏ ô hoặc vùng", () => {
     const { rerender } = render(<ChatPanel {...base} items={[]} onSend={() => {}}
       selection={{ file: "a.xlsx", sheet: "S", range: "A1" }} />);
-    expect(screen.getByText(/Ô đang chọn/)).toBeTruthy();
-    expect(screen.queryByText(/Chỉ sửa trong/)).toBeNull();
+    expect(screen.getByRole("button", { name: "Bỏ ô đang chọn" }).parentElement?.textContent).toBe("A1");
     rerender(<ChatPanel {...base} items={[]} onSend={() => {}} selection={{ file: "a.xlsx", sheet: "S", range: "B2:D10" }} />);
-    expect(screen.getByText(/Chỉ sửa trong/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Bỏ vùng chọn" }).parentElement?.textContent).toBe("B2:D10");
   });
 });
 
@@ -58,6 +57,69 @@ describe("describeSelection", () => {
 });
 
 describe("ChatPanel", () => {
+  it("mở hộp lưu từ khung chat và giữ yêu cầu của bản nháp", () => {
+    const onSend = vi.fn();
+    const onSaveDraft = vi.fn();
+    const { rerender } = render(<ChatPanel {...base} items={[]} onSend={onSend} needsSave onSaveDraft={onSaveDraft} />);
+    const box = screen.getByLabelText("Yêu cầu");
+    fireEvent.change(box, { target: { value: "Đọc nội dung" } });
+    fireEvent.click(screen.getByRole("button", { name: "Lưu tệp" }));
+    expect(onSaveDraft).toHaveBeenCalledOnce();
+    expect(onSend).not.toHaveBeenCalled();
+    rerender(<ChatPanel {...base} items={[]} onSend={onSend} />);
+    expect(box).toHaveProperty("value", "Đọc nội dung");
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(onSend).toHaveBeenCalledWith("Đọc nội dung", []);
+  });
+
+  it("chọn Skill qua lệnh slash rồi gửi nội dung riêng", async () => {
+    vi.spyOn(api, "skills").mockResolvedValue([
+      { name: "ra-soat-van-ban", description: "Rà soát tài liệu" },
+      { name: "bien-ban", description: "Tạo biên bản" },
+    ]);
+    const onSend = vi.fn();
+    render(<ChatPanel {...base} items={[]} onSend={onSend} />);
+    const box = screen.getByLabelText("Yêu cầu");
+    fireEvent.change(box, { target: { value: "/" } });
+    await screen.findByRole("option", { name: /bien-ban/ });
+    fireEvent.keyDown(box, { key: "ArrowDown" });
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(onSend).not.toHaveBeenCalled();
+    expect(box).toHaveProperty("value", "");
+    fireEvent.change(box, { target: { value: "Ghi lại cuộc họp" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(onSend).toHaveBeenCalledWith("Ghi lại cuộc họp", [], undefined, { skill: "bien-ban" });
+  });
+
+  it("giữ bản nháp đang soạn và chặn gửi lệnh nhanh nếu vùng chọn đổi", () => {
+    const send = vi.fn();
+    const draft: QuickActionDraft = { action: "word_shorten", text: "Rút gọn đoạn đã chọn", fileId: "f",
+      selection: { file: "a.docx", paragraphs: [0] }, version: 1, reloadKey: 0 };
+    const { rerender } = render(<ChatPanel {...base} items={[]} onSend={send} />);
+    const box = screen.getByLabelText("Yêu cầu");
+    fireEvent.change(box, { target: { value: "Bản nháp trước" } });
+    rerender(<ChatPanel {...base} items={[]} onSend={send} quickDraft={draft} quickValid={() => false} />);
+    expect(box).toHaveProperty("value", "Bản nháp trước");
+    fireEvent.click(screen.getByRole("button", { name: "Thay bằng lệnh nhanh" }));
+    expect(box).toHaveProperty("value", draft.text);
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(send).not.toHaveBeenCalled();
+    rerender(<ChatPanel {...base} items={[]} onSend={send} quickDraft={draft} quickValid={() => true} />);
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(send).toHaveBeenCalledWith(draft.text, [], draft);
+  });
+
+  it("mở đúng vị trí của nguồn đã xác thực", () => {
+    const source: Source = { id: "S1", file_id: "f", file_name: "Báo cáo.docx", version: 1,
+      revision: "abc", target: { kind: "docx", paragraph: 3 } };
+    const open = vi.fn();
+    render(<ChatPanel {...base} items={[{ kind: "text", role: "model", text: "Kết quả [S1] [S2] và `[S1]`", sources: [source] }]}
+      onSend={() => {}} onOpenSource={open} />);
+    fireEvent.click(screen.getByRole("button", { name: "Báo cáo.docx · Đoạn 4" }));
+    expect(open).toHaveBeenCalledWith(source);
+    expect(screen.queryByRole("button", { name: "S2" })).toBeNull();
+    expect(screen.getByText("[S1]", { selector: "code" })).toBeTruthy();
+  });
   it("không cho gửi khi ô soạn trống; Enter gửi, Shift+Enter không gửi", () => {
     const onSend = vi.fn();
     render(<ChatPanel {...base} items={[]} onSend={onSend} />);
