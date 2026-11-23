@@ -12,6 +12,7 @@ from openpyxl.chart.error_bar import ErrorBars
 from openpyxl.formatting.rule import CellIsRule
 from openpyxl.styles import Font, PatternFill
 from openpyxl.utils.cell import coordinate_to_tuple, range_boundaries
+from openpyxl.worksheet.cell_range import CellRange
 from pydantic import BaseModel, Field
 from typing import Literal
 
@@ -383,17 +384,22 @@ def excel_sort_range(args: SortArgs, ctx: ToolCtx) -> dict:
         raise ToolError(f"Cột {args.by_column} nằm ngoài vùng {args.range}")
     wb = _load(ctx)
     ws = _sheet(wb, args.sheet)
-    rows = [[(c.value, copy(c._style)) for c in row]
+    target = CellRange(args.range)
+    if any(not target.isdisjoint(merged) for merged in ws.merged_cells.ranges):
+        raise ToolError("Vùng có ô gộp — hãy bỏ gộp ô trước khi sắp xếp")
+    rows = [[(c.value, copy(c._style), copy(c.comment), copy(c.hyperlink)) for c in row]
             for row in ws.iter_rows(min_row=min_r, max_row=max_r, min_col=min_c, max_col=max_c)]
-    if any(isinstance(v, str) and v.startswith("=") for row in rows for v, _ in row):
+    if any(isinstance(cell[0], str) and cell[0].startswith("=") for row in rows for cell in row):
         raise ToolError("Vùng có công thức — sắp xếp sẽ làm sai tham chiếu. Hãy sắp xếp vùng chỉ chứa giá trị")
     filled = [r for r in rows if r[key - min_c][0] is not None]
     empty = [r for r in rows if r[key - min_c][0] is None]  # ô trống luôn nằm cuối
     filled.sort(key=lambda r: (isinstance(r[key - min_c][0], str), r[key - min_c][0]), reverse=args.descending)
     for r_off, row in enumerate(filled + empty):
-        for c_off, (v, style) in enumerate(row):
+        for c_off, (v, style, comment, hyperlink) in enumerate(row):
             cell = ws.cell(min_r + r_off, min_c + c_off)
+            cell.hyperlink = hyperlink
             cell.value, cell._style = v, style
+            cell.comment = comment
     wb.save(ctx.path)
     return {"sorted_rows": len(rows), "by": args.by_column, "descending": args.descending}
 

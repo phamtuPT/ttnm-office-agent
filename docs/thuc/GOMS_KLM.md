@@ -21,7 +21,7 @@ KLM dùng để dự đoán một chuỗi thao tác đã thành thạo, thực h
 | Excel thủ công | M + P + K để chọn Name Box, H, 5K nhập B2:D6, K Enter, M, 2K cho Ctrl+B | 6,00 giây + R_excel |
 | Agent | M + P + K chọn ô chat, H, nK nhập lệnh, K gửi | 3,25 + 0,20n giây + R_agent |
 
-Ví dụ lệnh ASCII `Bold B2:D6 in sheet Sales` có 24 ký tự, tương ứng 24K trong mô hình gõ từng ký tự. Thời gian dự đoán là 8,05 giây + R_agent. Cần xác nhận tên sheet là Sales trước khi dùng ví dụ. Lệnh tiếng Việt phải đếm phím bộ gõ thực tế hoặc lấy thời gian gõ đo được.
+Ví dụ lệnh ASCII `Bold B2:D6 in sheet Sales` có 25 ký tự, tương ứng 25K trong mô hình gõ từng ký tự. Thời gian dự đoán là 8,25 giây + R_agent. Cần xác nhận tên sheet là Sales trước khi dùng ví dụ. Lệnh tiếng Việt phải đếm phím bộ gõ thực tế hoặc lấy thời gian gõ đo được.
 
 Kết quả này chỉ mô tả tác vụ đơn giản đã chọn. Tác vụ tổng hợp bảng, biểu đồ hoặc rà soát nhiều đoạn cần mô hình riêng. Thời gian đọc và xác nhận kết quả, sửa lỗi, thời gian tải tệp và độ trễ model phải có cột riêng trong báo cáo đo thực nghiệm.
 

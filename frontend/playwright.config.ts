@@ -8,7 +8,7 @@ import { defineConfig } from "@playwright/test";
 const BACKEND_PORT = 8031;
 const FRONTEND_PORT = 5181;
 const storage = path.join(os.tmpdir(), `office-agent-e2e-${process.pid}`);
-const python = path.join("..", "backend", ".venv", process.platform === "win32" ? "Scripts/python.exe" : "bin/python");
+const python = process.env.E2E_PYTHON ?? path.join("..", "backend", ".venv", process.platform === "win32" ? "Scripts/python.exe" : "bin/python");
 const channel = process.env.E2E_CHANNEL ?? (process.platform === "win32" ? "msedge" : "chrome");
 
 export default defineConfig({
