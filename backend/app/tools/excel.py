@@ -4,6 +4,7 @@ openpyxl không tính công thức; giá trị công thức chỉ có sau khi m�
 TODO(TV1/TV2): tính lại bằng LibreOffice headless và trả lỗi #REF!/#NAME? cho LLM.
 """
 from copy import copy
+import re
 
 import openpyxl
 from openpyxl.chart import BarChart, LineChart, PieChart, Reference
@@ -20,6 +21,23 @@ from .xlsx_util import chart_info, check_formula
 
 MAX_READ_CELLS = 500
 MAX_WRITE_CELLS = 500
+_NUMBER = re.compile(r"-?\d+(?:\.\d+)?")
+_DECIMAL_COMMA = re.compile(r"-?\d+,\d+")
+
+
+def typed_cell_value(value):
+    """Coerce user input while preserving formulas and the original text."""
+    if not isinstance(value, str):
+        return value
+    stripped = value.strip()
+    if not stripped:
+        return None
+    if _NUMBER.fullmatch(stripped):
+        return float(stripped) if "." in stripped else int(stripped)
+    if _DECIMAL_COMMA.fullmatch(stripped):
+        return float(stripped.replace(",", "."))
+    return value
+
 # Bảng màu Okabe–Ito: phân biệt được với người mù màu
 CHART_COLORS = ["0072B2", "E69F00", "009E73", "D55E00", "CC79A7", "56B4E9", "F0E442", "000000"]
 
@@ -233,6 +251,8 @@ class FormatArgs(BaseModel):
     number_format: str | None = Field(None, description="Định dạng số Excel, ví dụ '#,##0' hoặc '0.00%'")
     bold: bool | None = None
     italic: bool | None = None
+    font_family: str | None = Field(default=None, min_length=1, max_length=80)
+    font_size: float | None = Field(default=None, ge=1, le=409, multiple_of=0.5)
     font_color: str | None = Field(None, description="Màu chữ hex RRGGBB, ví dụ FF0000")
     fill_color: str | None = Field(None, description="Màu nền hex RRGGBB, ví dụ FFFF00")
 
@@ -248,7 +268,7 @@ def excel_format_range(args: FormatArgs, ctx: ToolCtx) -> dict:
     for c in cells:
         if args.number_format is not None:
             c.number_format = args.number_format
-        if args.bold is not None or args.italic is not None or args.font_color:
+        if args.bold is not None or args.italic is not None or args.font_color or args.font_family or args.font_size:
             font = copy(c.font)
             if args.bold is not None:
                 font.bold = args.bold
@@ -256,6 +276,11 @@ def excel_format_range(args: FormatArgs, ctx: ToolCtx) -> dict:
                 font.italic = args.italic
             if args.font_color:
                 font.color = args.font_color.lstrip("#")
+            if args.font_family:
+                font.name = args.font_family
+                font.scheme = None
+            if args.font_size:
+                font.sz = args.font_size
             c.font = font
         if args.fill_color:
             c.fill = PatternFill("solid", fgColor=args.fill_color.lstrip("#"))

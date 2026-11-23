@@ -89,8 +89,9 @@ def _master_size(shape, level: int = 0) -> float | None:
 
 
 def _para_size(shape, p) -> tuple[float, bool]:
-    sizes = [r.font.size.pt for r in p.runs if r.font.size is not None]
-    bold = any(r.font.bold for r in p.runs)
+    fonts = [font for r in p.runs if (font := r.font) is not None]
+    sizes = [font.size.pt for font in fonts if font.size is not None]
+    bold = any(font.bold for font in fonts)
     if sizes:
         return max(sizes), bold
     end = p._p.find(qn("a:endParaRPr"))

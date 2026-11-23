@@ -59,6 +59,9 @@ class ToolCtx:
     session_id: str = ""
     turn_id: str | None = None
     db: Any = None  # chỉ dùng trong tool inline
+    workspace_source: Callable[[str, str], Path] | None = None
+    workspace_input: Callable[[str], bytes] | None = None
+    workspace_output: Callable[[str, bytes], str] | None = None
 
 
 @dataclass

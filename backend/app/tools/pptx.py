@@ -42,7 +42,7 @@ def pptx_inspect(args: InspectArgs, ctx: ToolCtx) -> dict:
         shapes = [{"index": j, "name": sh.name, "text": shape_markup(sh)[:300]}
                   for j, sh in enumerate(all_shapes(s)) if sh.has_text_frame]
         notes = s.notes_slide.notes_text_frame.text[:300] if s.has_notes_slide else ""
-        slides.append({"index": i, "layout": s.slide_layout.name, "shapes": shapes, "notes": notes})
+        slides.append({"index": i, "id": s.slide_id, "layout": s.slide_layout.name, "shapes": shapes, "notes": notes})
     return {"slide_size_cm": [round(prs.slide_width / 360000, 1), round(prs.slide_height / 360000, 1)],
             "slides": slides}
 
@@ -384,10 +384,13 @@ def pptx_add_shape(args: AddShapeArgs, ctx: ToolCtx) -> dict:
                 if it.kind != "text_box":
                     p.alignment = PP_ALIGN.CENTER
                 for r in p.runs:
-                    r.font.size = Pt(it.font_pt)
-                    r.font.bold = it.bold
+                    font = r.font
+                    if font is None:
+                        continue
+                    font.size = Pt(it.font_pt)
+                    font.bold = it.bold
                     # Chữ trên nền màu nhấn/đậm: màu nền slide (lt1) cho đủ tương phản; hình trống: màu chữ thường
-                    r.font.color.theme_color = MSO_THEME_COLOR.BACKGROUND_1 if filled and it.fill != "light" \
+                    font.color.theme_color = MSO_THEME_COLOR.BACKGROUND_1 if filled and it.fill != "light" \
                         else MSO_THEME_COLOR.TEXT_1
         added.append(sh.shape_id)
     finalize(s)
