@@ -362,3 +362,55 @@ def excel_delete_sheet(args: DeleteSheetArgs, ctx: ToolCtx) -> dict:
     return {"deleted": args.sheet}
 
 
+class SortArgs(BaseModel):
+    file: str = FILE
+    sheet: str = SHEET
+    range: str = Field(description="Vùng dữ liệu cần sắp xếp KHÔNG gồm dòng tiêu đề, ví dụ A2:D50")
+    by_column: str = Field(description="Cột làm khoá sắp xếp, ví dụ C")
+    descending: bool = False
+
+
+@tool("excel_sort_range", "Sắp xếp các dòng trong một vùng theo một cột (giữ định dạng từng ô). "
+      "Vùng có công thức sẽ bị từ chối vì sắp xếp làm sai tham chiếu.", SortArgs, kind="xlsx", writes=True)
+def excel_sort_range(args: SortArgs, ctx: ToolCtx) -> dict:
+    _check_selection(ctx, args.sheet, _range_refs(args.range))
+    min_c, min_r, max_c, max_r = _bounds(args.range)
+    try:
+        key = openpyxl.utils.column_index_from_string(args.by_column.upper())
+    except ValueError:
+        raise ToolError(f"Cột không hợp lệ: {args.by_column}")
+    if not min_c <= key <= max_c:
+        raise ToolError(f"Cột {args.by_column} nằm ngoài vùng {args.range}")
+    wb = _load(ctx)
+    ws = _sheet(wb, args.sheet)
+    rows = [[(c.value, copy(c._style)) for c in row]
+            for row in ws.iter_rows(min_row=min_r, max_row=max_r, min_col=min_c, max_col=max_c)]
+    if any(isinstance(v, str) and v.startswith("=") for row in rows for v, _ in row):
+        raise ToolError("Vùng có công thức — sắp xếp sẽ làm sai tham chiếu. Hãy sắp xếp vùng chỉ chứa giá trị")
+    filled = [r for r in rows if r[key - min_c][0] is not None]
+    empty = [r for r in rows if r[key - min_c][0] is None]  # ô trống luôn nằm cuối
+    filled.sort(key=lambda r: (isinstance(r[key - min_c][0], str), r[key - min_c][0]), reverse=args.descending)
+    for r_off, row in enumerate(filled + empty):
+        for c_off, (v, style) in enumerate(row):
+            cell = ws.cell(min_r + r_off, min_c + c_off)
+            cell.value, cell._style = v, style
+    wb.save(ctx.path)
+    return {"sorted_rows": len(rows), "by": args.by_column, "descending": args.descending}
+
+
+class FilterArgs(BaseModel):
+    file: str = FILE
+    sheet: str = SHEET
+    range: str | None = Field(description="Vùng bảng GỒM dòng tiêu đề, ví dụ A1:D50; null để bỏ bộ lọc")
+
+
+@tool("excel_set_filter", "Bật/tắt bộ lọc (AutoFilter) cho bảng để người dùng lọc trong Excel.", FilterArgs,
+      kind="xlsx", writes=True)
+def excel_set_filter(args: FilterArgs, ctx: ToolCtx) -> dict:
+    if args.range:
+        _bounds(args.range)
+    wb = _load(ctx)
+    ws = _sheet(wb, args.sheet)
+    ws.auto_filter.ref = args.range
+    wb.save(ctx.path)
+    return {"filter": args.range}
