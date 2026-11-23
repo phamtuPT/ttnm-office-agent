@@ -210,3 +210,70 @@ def word_create_document(args: CreateArgs, ctx: ToolCtx) -> dict:
     return {"created": args.file, "paragraphs": len(args.paragraphs)}
 
 
+class InsertImageArgs(BaseModel):
+    file: str = FILE
+    image: str = Field(description="Tên ảnh người dùng đã gửi, xem [Ảnh đính kèm], ví dụ anh-1.png")
+    after_index: int = Field(description="Chèn sau đoạn này; -1 để chèn lên đầu")
+    width_cm: float = Field(12, description="Chiều rộng ảnh (cm)")
+
+
+@tool("word_insert_image", "Chèn ảnh người dùng đã gửi vào tài liệu Word.", InsertImageArgs, kind="docx", writes=True)
+def word_insert_image(args: InsertImageArgs, ctx: ToolCtx) -> dict:
+    img = asset_path(ctx, args.image)
+    _check_selection(ctx, args.after_index)
+    doc = Document(ctx.path)
+    para = doc.add_paragraph()
+    para.add_run().add_picture(str(img), width=Cm(args.width_cm))
+    # add_paragraph thêm vào cuối → dời về đúng vị trí
+    if args.after_index == -1 and len(doc.paragraphs) > 1:
+        doc.paragraphs[0]._p.addprevious(para._p)
+    elif args.after_index >= 0:
+        _paragraph(doc, args.after_index)._p.addnext(para._p)
+    doc.save(ctx.path)
+    return {"inserted": args.image}
+
+
+AUTHOR = "Trợ lý AI"
+
+
+def _move_after(doc, element, after_index: int) -> None:
+    """Phần tử vừa thêm ở cuối tài liệu → dời tới sau đoạn after_index (-1 = đầu tài liệu)."""
+    if after_index == -1:
+        doc.paragraphs[0]._p.addprevious(element)
+    else:
+        _paragraph(doc, after_index)._p.addnext(element)
+
+
+class TableArgs(BaseModel):
+    file: str = FILE
+    after_index: int = Field(description="Chèn sau đoạn này; -1 để chèn lên đầu")
+    rows: list[list[str]] = Field(description="Dữ liệu bảng, dòng đầu là tiêu đề")
+    style: str = Field("Table Grid", description="Style bảng, ví dụ 'Table Grid', 'Light Grid Accent 1'")
+
+
+@tool("word_insert_table", "Chèn bảng vào tài liệu Word (dòng đầu in đậm làm tiêu đề).", TableArgs,
+      kind="docx", writes=True)
+def word_insert_table(args: TableArgs, ctx: ToolCtx) -> dict:
+    if not args.rows or not args.rows[0]:
+        raise ToolError("Bảng cần ít nhất một dòng và một cột")
+    _check_selection(ctx, args.after_index)
+    doc = Document(ctx.path)
+    ncols = max(len(r) for r in args.rows)
+    table = doc.add_table(rows=len(args.rows), cols=ncols)
+    try:
+        table.style = args.style
+    except KeyError:
+        table.style = "Table Grid"
+    for i, row in enumerate(args.rows):
+        for j in range(ncols):
+            cell = table.cell(i, j)
+            cell.text = str(row[j]) if j < len(row) else ""
+            if i == 0:
+                for r in cell.paragraphs[0].runs:
+                    r.bold = True
+    if doc.paragraphs:
+        _move_after(doc, table._tbl, args.after_index)
+    doc.save(ctx.path)
+    return {"table": f"{len(args.rows)}x{ncols}"}
+
+
