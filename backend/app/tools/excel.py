@@ -105,3 +105,74 @@ def excel_read_range(args: ReadRangeArgs, ctx: ToolCtx) -> dict:
     return {"sheet": args.sheet, "range": args.range, "rows": rows}
 
 
+# ---------- Tạo ----------
+
+class SheetSpec(BaseModel):
+    name: str = Field(description="Tên sheet")
+    rows: list[list[Value]] = Field(default_factory=list,
+                                    description="Dữ liệu từ ô A1, mỗi phần tử là một dòng. Chuỗi bắt đầu '=' là công thức")
+    bold_header: bool = Field(True, description="In đậm dòng đầu")
+
+
+class CreateArgs(BaseModel):
+    file: str = Field(description="Tên tệp mới, đuôi .xlsx, ví dụ doanh-thu-2026.xlsx")
+    sheets: list[SheetSpec] = Field(description="Các sheet cần tạo, ít nhất một")
+
+
+@tool("excel_create_workbook", "Tạo tệp Excel mới với các sheet và dữ liệu ban đầu.", CreateArgs,
+      kind="xlsx", creates=True)
+def excel_create_workbook(args: CreateArgs, ctx: ToolCtx) -> dict:
+    if not args.sheets:
+        raise ToolError("Cần ít nhất một sheet")
+    wb = openpyxl.Workbook()
+    wb.remove(wb.active)
+    for spec in args.sheets:
+        ws = wb.create_sheet(spec.name[:31])
+        for row in spec.rows:
+            ws.append(row)
+        if spec.bold_header and spec.rows:
+            for c in ws[1]:
+                c.font = Font(bold=True)
+        for col in ws.columns:  # độ rộng cột vừa nội dung
+            width = max((len(str(c.value)) for c in col if c.value is not None), default=8)
+            ws.column_dimensions[col[0].column_letter].width = min(max(width + 2, 8), 50)
+    wb.save(ctx.path)
+    return {"created": args.file, "sheets": [s.name for s in args.sheets]}
+
+
+class AddSheetArgs(BaseModel):
+    file: str = FILE
+    sheets: list[SheetSpec] = Field(description="Các sheet mới (tên chưa có trong tệp) kèm dữ liệu từ ô A1; công thức "
+                                                "được tham chiếu sang sheet khác, ví dụ =COUNTIF('Nhân sự'!C:C,A2)")
+
+
+@tool("excel_add_sheet", "Thêm sheet mới vào tệp Excel có sẵn (bảng thống kê, tổng hợp, dự báo...) kèm dữ liệu và "
+      "công thức.", AddSheetArgs, kind="xlsx", writes=True)
+def excel_add_sheet(args: AddSheetArgs, ctx: ToolCtx) -> dict:
+    if not args.sheets:
+        raise ToolError("Cần ít nhất một sheet")
+    wb = openpyxl.load_workbook(ctx.path)
+    taken = [n.lower() for n in wb.sheetnames]
+    clash = [s.name for s in args.sheets if s.name[:31].lower() in taken]
+    if clash:
+        raise ToolError(f"Đã có sheet {clash}; dùng excel_write_cells để ghi vào sheet đó hoặc chọn tên khác")
+    names = wb.sheetnames + [s.name[:31] for s in args.sheets]
+    issues = []
+    for spec in args.sheets:
+        ws = wb.create_sheet(spec.name[:31])
+        for r, row in enumerate(spec.rows, start=1):
+            for c, value in enumerate(row, start=1):
+                if isinstance(value, str) and value.startswith("="):
+                    value, problems = check_formula(value, names)
+                    if problems:
+                        issues.append({"sheet": spec.name, "cell": ws.cell(r, c).coordinate, "problems": problems})
+                ws.cell(r, c, value)
+        if spec.bold_header and spec.rows:
+            for c in ws[1]:
+                c.font = Font(bold=True)
+    if issues:
+        raise ToolError(f"Công thức có lỗi, chưa thêm sheet nào: {issues[:10]}")
+    wb.save(ctx.path)
+    return {"added": [s.name for s in args.sheets]}
+
+
