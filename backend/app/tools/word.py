@@ -344,3 +344,66 @@ def word_find_replace(args: FindReplaceArgs, ctx: ToolCtx) -> dict:
     return {"replaced": counts}
 
 
+class RewriteItem(BaseModel):
+    index: int
+    text: str
+
+
+class RewriteArgs(BaseModel):
+    file: str = FILE
+    items: list[RewriteItem] = Field(description="Các đoạn cần viết lại (dịch, rút gọn, sửa lỗi...)")
+    allow_number_changes: bool = Field(
+        False, description="Chỉ đặt true khi NGƯỜI DÙNG yêu cầu đổi số liệu. Mặc định mọi số, ngày, tiền phải giữ "
+                           "nguyên đúng từng ký tự (kể cả dấu chấm/phẩy phân cách), kể cả khi dịch.")
+
+
+# Số, ngày, tiền: "120.000.000", "15/01/2026", "3,5", "08:30"
+_NUMBER = re.compile(r"\d+(?:[.,/:\-]\d+)*")
+
+
+def _lost_equations(p, new: str) -> list[str]:
+    """Công thức có trong đoạn cũ mà bản mới không còn (so LaTeX đã bỏ khoảng trắng)."""
+    def norm(x: str) -> str:
+        return "".join(x.split())
+    old = [v for k, v in omml.split_math(para_markup(p)) if k != "text"]
+    new_eqs = [norm(v) for k, v in omml.split_math(new) if k != "text"]
+    return [e for e in old if norm(e) not in new_eqs]
+
+
+def _changed_numbers(old: str, new: str) -> list[str]:
+    """Các số/ngày có trong đoạn cũ nhưng không còn nguyên dạng trong đoạn mới (bất kể thứ tự)."""
+    remaining = _NUMBER.findall(new)
+    missing = []
+    for n in _NUMBER.findall(old):
+        if n in remaining:
+            remaining.remove(n)
+        else:
+            missing.append(n)
+    return missing
+
+
+@tool("word_rewrite_paragraphs", "Viết lại nhiều đoạn một lần (dịch tài liệu, sửa chính tả, đổi giọng văn), "
+      "giữ style và định dạng run đầu của từng đoạn. Tự kiểm tra số/ngày/tiền và công thức $...$ không bị đổi.",
+      RewriteArgs,
+      kind="docx", writes=True)
+def word_rewrite_paragraphs(args: RewriteArgs, ctx: ToolCtx) -> dict:
+    for it in args.items:
+        _check_selection(ctx, it.index)
+    doc = Document(ctx.path)
+    if not args.allow_number_changes:
+        problems = {it.index: miss for it in args.items
+                    if (miss := _changed_numbers(para_markup(_paragraph(doc, it.index)), it.text))}
+        if problems:
+            # Không ghi gì: số liệu sai trong hợp đồng/báo cáo là lỗi nghiêm trọng
+            raise ToolError("Số/ngày/tiền bị thay đổi, chưa ghi đoạn nào. Hãy giữ nguyên ĐÚNG từng ký tự (kể cả dấu "
+                            f"phân cách hàng nghìn) rồi gọi lại: {problems}")
+    lost = {it.index: miss for it in args.items if (miss := _lost_equations(_paragraph(doc, it.index), it.text))}
+    if lost:
+        raise ToolError(f"Bản viết lại làm mất công thức, chưa ghi đoạn nào: {lost}. Giữ nguyên các $...$ như "
+                        "word_inspect trả về (chỉ dịch/sửa phần chữ) rồi gọi lại.")
+    for it in args.items:
+        write_paragraph(_paragraph(doc, it.index), it.text)
+    doc.save(ctx.path)
+    return {"rewritten": len(args.items)}
+
+
