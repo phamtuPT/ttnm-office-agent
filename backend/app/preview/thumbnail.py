@@ -74,8 +74,13 @@ def _wrap(draw, text: str, font, width: int, max_lines: int) -> list[str]:
 def _xlsx(path: Path) -> Image.Image:
     img = Image.new("RGB", (W, H), PAGE)
     d = ImageDraw.Draw(img)
-    ws = openpyxl.load_workbook(path, read_only=True, data_only=False).worksheets[0]
-    rows = [[_t(v) for v in r] for r in ws.iter_rows(min_row=1, max_row=22, max_col=10, values_only=True)]
+    with path.open("rb") as source:
+        workbook = openpyxl.load_workbook(source, read_only=True, data_only=False)
+        try:
+            rows = [[_t(v) for v in row] for row in workbook.worksheets[0].iter_rows(
+                min_row=1, max_row=22, max_col=10, values_only=True)]
+        finally:
+            workbook.close()
     ncols = max([len(r) for r in rows] + [6])
     widths = []
     small, bold = _font(10), _font(10, True)

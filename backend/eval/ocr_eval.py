@@ -216,14 +216,13 @@ def run(provider_name: str, engine: str, limit: int | None) -> dict:
             img = (DATA / lab["file"]).read_bytes()
             started = time.monotonic()
             if engine == "tesseract":
-                text = ocr.ocr(DATA / lab["file"])
-                table = None
+                text, table = ocr.recognize(DATA / lab["file"])
             else:
                 text = _norm(await _ask(provider, PROMPT_TEXT, img))
                 table = _parse_table(await _ask(provider, PROMPT_TABLE, img)) if lab["table"] else None
             row = {"file": lab["file"], "kind": lab["kind"], "condition": lab["condition"],
                    "cer": round(ocr.cer(lab["text"], text), 4),
-                   "table_acc": round(ocr.table_cell_accuracy(lab["table"], table), 4) if table is not None else "",
+                   "table_acc": round(ocr.table_cell_accuracy(lab["table"], table or []), 4) if lab["table"] else "",
                    "ms": int((time.monotonic() - started) * 1000)}
             rows.append(row)
             print(f"{row['file']:<34} CER {row['cer']:.1%}  bảng {row['table_acc'] if row['table_acc'] == '' else format(row['table_acc'], '.0%')}",
@@ -241,6 +240,7 @@ def run(provider_name: str, engine: str, limit: int | None) -> dict:
         "cer_all": avg([r["cer"] for r in rows]), "cer_clear": avg([r["cer"] for r in clear]),
         "clear_under_5pct": sum(r["cer"] <= 0.05 for r in clear) / max(len(clear), 1),
         "table_accuracy": avg([r["table_acc"] for r in rows]),
+        "table_accuracy_clear": avg([r["table_acc"] for r in clear]),
         "cer_by_condition": {c: avg([r["cer"] for r in rows if r["condition"] == c]) for c in CONDITIONS},
         "cer_by_kind": {k: avg([r["cer"] for r in rows if r["kind"] == k]) for k in KINDS},
     }
