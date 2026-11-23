@@ -250,3 +250,190 @@ def latex_to_omml_para(latex: str, host: str = "word") -> etree._Element:
     return b.el("oMathPara", latex_to_omml(latex, host))
 
 
+# ── OMML → LaTeX ─────────────────────────────────────────────────────────────────────────────────────────────
+
+_SYMBOLS = {
+    "α": r"\alpha", "β": r"\beta", "γ": r"\gamma", "δ": r"\delta", "ε": r"\epsilon", "ϵ": r"\epsilon",
+    "ζ": r"\zeta", "η": r"\eta", "θ": r"\theta", "ι": r"\iota", "κ": r"\kappa", "λ": r"\lambda", "μ": r"\mu",
+    "ν": r"\nu", "ξ": r"\xi", "π": r"\pi", "ρ": r"\rho", "σ": r"\sigma", "τ": r"\tau", "υ": r"\upsilon",
+    "φ": r"\phi", "ϕ": r"\phi", "χ": r"\chi", "ψ": r"\psi", "ω": r"\omega", "Γ": r"\Gamma", "Δ": r"\Delta",
+    "Θ": r"\Theta", "Λ": r"\Lambda", "Ξ": r"\Xi", "Π": r"\Pi", "Σ": r"\Sigma", "Φ": r"\Phi", "Ψ": r"\Psi",
+    "Ω": r"\Omega", "≤": r"\leq", "≥": r"\geq", "≠": r"\neq", "≈": r"\approx", "≡": r"\equiv", "∼": r"\sim",
+    "±": r"\pm", "∓": r"\mp", "×": r"\times", "÷": r"\div", "·": r"\cdot", "⋅": r"\cdot", "∞": r"\infty",
+    "→": r"\to", "←": r"\leftarrow", "⇒": r"\Rightarrow", "⇔": r"\Leftrightarrow", "↔": r"\leftrightarrow",
+    "∈": r"\in", "∉": r"\notin", "⊂": r"\subset", "⊆": r"\subseteq", "⊃": r"\supset", "∪": r"\cup",
+    "∩": r"\cap", "∅": r"\emptyset", "∀": r"\forall", "∃": r"\exists", "∂": r"\partial", "∇": r"\nabla",
+    "°": r"^{\circ}", "…": r"\ldots", "⋯": r"\cdots", "∠": r"\angle", "⊥": r"\perp", "∥": r"\parallel",
+    "′": "'", "−": "-", "∣": "|", "ℝ": r"\mathbb{R}", "ℕ": r"\mathbb{N}", "ℤ": r"\mathbb{Z}", "ℚ": r"\mathbb{Q}",
+}
+_NARY_LATEX = {"∑": r"\sum", "∏": r"\prod", "∐": r"\coprod", "∫": r"\int", "∬": r"\iint", "∭": r"\iiint",
+               "∮": r"\oint", "⋃": r"\bigcup", "⋂": r"\bigcap", "⋁": r"\bigvee", "⋀": r"\bigwedge"}
+_ACC_LATEX = {"̂": r"\hat", "⃗": r"\vec", "̃": r"\tilde", "̇": r"\dot", "̈": r"\ddot",
+              "̌": r"\check", "̆": r"\breve", "́": r"\acute", "̀": r"\grave", "̅": r"\bar"}
+_FUNCS = {"sin", "cos", "tan", "cot", "sec", "csc", "log", "ln", "exp", "lim", "max", "min", "sup", "inf",
+          "sinh", "cosh", "tanh", "arcsin", "arccos", "arctan", "det", "gcd", "deg", "dim", "ker", "lg"}
+_LATEX_SPECIAL = {"{": r"\{", "}": r"\}", "%": r"\%", "#": r"\#", "&": r"\&", "$": r"\$"}
+
+
+def _local(e) -> str:
+    return etree.QName(e).localname if isinstance(e.tag, str) else ""
+
+
+def _child(e, name: str):
+    return next((c for c in e if _local(c) == name and etree.QName(c).namespace == M), None)
+
+
+def _prop(e, pr: str, name: str, default: str | None = None) -> str | None:
+    p = _child(e, pr)
+    v = _child(p, name) if p is not None else None
+    return v.get(f"{{{M}}}val", default) if v is not None else default
+
+
+def _group(s: str) -> str:
+    s = s.strip()
+    return s if len(s) == 1 or re.fullmatch(r"\\[A-Za-z]+", s) else "{" + s + "}"
+
+
+def _tidy(s: str) -> str:
+    """Gom khoảng trắng; chỉ giữ dấu cách khi cần tách lệnh khỏi chữ cái phía sau (\\pi r, \\sin x)."""
+    parts = re.split(r"(\\text\{[^}]*\})", s)
+    if len(parts) > 1:  # chữ trong \text{...} giữ nguyên khoảng trắng
+        return "".join(p if i % 2 else _tidy(p) for i, p in enumerate(parts))
+    s = re.sub(r"\s+", " ", s).strip()
+
+    def keep(m: re.Match) -> str:
+        before, after = s[:m.start()], s[m.end():m.end() + 1]
+        if before.endswith(("&", "\\\\")) or after == "&" or s[m.end():].startswith("\\\\"):
+            return " "  # ô ma trận / hàng: a & b \\ c & d
+        if re.search(r"\\[A-Za-z]+$", before) and after.isalnum():
+            return " "  # \to 0, \pi r
+        if before[-1:].isalpha() and (after.isalpha() or after == "\\"):
+            return " "  # chữ trong \text{...}, x \to
+        return ""
+
+    return re.sub(" ", keep, s)
+
+
+def _text(s: str) -> str:
+    out = []
+    for word in re.split(r"(\s+)", s):
+        if word.strip() in _FUNCS:
+            out.append("\\" + word.strip() + " ")
+        else:
+            out.append("".join(_SYMBOLS.get(ch, _LATEX_SPECIAL.get(ch, ch)) +
+                               (" " if ch in _SYMBOLS and _SYMBOLS[ch].startswith("\\") and ch != "°" else "")
+                               for ch in word))
+    return "".join(out)
+
+
+def to_latex(e) -> str:
+    """Một phần tử OMML (m:oMath, m:oMathPara hoặc khung con) → LaTeX."""
+    name = _local(e)
+    kids = lambda: "".join(to_latex(c) for c in e if not _local(c).endswith("Pr"))  # noqa: E731
+    sub = lambda n: to_latex(_child(e, n)) if _child(e, n) is not None else ""  # noqa: E731
+    if name == "oMathPara":
+        return r" \\ ".join(to_latex(c) for c in e if _local(c) == "oMath")
+    if name == "oMath":
+        return _tidy(kids())
+    if name == "r":
+        t = "".join(x.text or "" for x in e if _local(x) == "t")
+        plain = _prop(e, "rPr", "sty") == "p"
+        if plain and t.strip() and t.strip() not in _FUNCS and re.search(r"[^\W\d_]{2,}|\s", t):
+            return r"\text{" + t + "}"  # chữ thường trong công thức (mtext)
+        return _text(t)
+    if name == "f":
+        num, den = sub("num"), sub("den")
+        return (r"\binom" if _prop(e, "fPr", "type") == "noBar" else r"\frac") + "{" + num + "}{" + den + "}"
+    if name == "sSup":
+        return _group(sub("e")) + "^" + _group(sub("sup"))
+    if name == "sSub":
+        return _group(sub("e")) + "_" + _group(sub("sub"))
+    if name == "sSubSup":
+        return _group(sub("e")) + "_" + _group(sub("sub")) + "^" + _group(sub("sup"))
+    if name == "sPre":
+        return "{}_" + _group(sub("sub")) + "^" + _group(sub("sup")) + _group(sub("e"))
+    if name == "rad":
+        deg = sub("deg")
+        hidden = _prop(e, "radPr", "degHide") in ("1", "on", "true")
+        return r"\sqrt" + (f"[{deg}]" if deg and not hidden else "") + "{" + sub("e") + "}"
+    if name == "nary":
+        op = _prop(e, "naryPr", "chr", "∫")
+        s = _NARY_LATEX.get(op, op)
+        if _prop(e, "naryPr", "subHide") not in ("1", "on", "true") and sub("sub"):
+            s += "_" + _group(sub("sub"))
+        if _prop(e, "naryPr", "supHide") not in ("1", "on", "true") and sub("sup"):
+            s += "^" + _group(sub("sup"))
+        return s + " " + sub("e")
+    if name == "d":
+        beg, end = _prop(e, "dPr", "begChr", "("), _prop(e, "dPr", "endChr", ")")
+        sep = _prop(e, "dPr", "sepChr", "|")
+        inner = (sep or "").join(to_latex(c) for c in e if _local(c) == "e")
+        es = [c for c in e if _local(c) == "e"]
+        only = [c for c in es[0] if not _local(c).endswith("Pr")] if len(es) == 1 else []
+        if len(only) == 1 and _local(only[0]) == "f" and (beg, end) == ("(", ")") \
+                and _prop(only[0], "fPr", "type") == "noBar":
+            return to_latex(only[0])  # \binom đã gồm ngoặc
+        envs = {("(", ")"): "pmatrix", ("[", "]"): "bmatrix", ("|", "|"): "vmatrix", ("{", ""): "cases"}
+        if len(only) == 1 and _local(only[0]) == "m" and (beg, end) in envs:
+            return to_latex(only[0]).replace("{matrix}", "{" + envs[(beg, end)] + "}")
+        fix = lambda c: {"{": r"\{", "}": r"\}", "": "."}.get(c, c)  # noqa: E731
+        return r"\left" + fix(beg or "") + " " + inner + r" \right" + fix(end or "")
+    if name == "m":
+        rows = [" & ".join(to_latex(c) for c in mr if _local(c) == "e") for mr in e if _local(mr) == "mr"]
+        return r"\begin{matrix} " + r" \\ ".join(rows) + r" \end{matrix}"
+    if name == "func":
+        return sub("fName") + " " + sub("e")
+    if name == "limLow":
+        return _group(sub("e")) + "_" + _group(sub("lim"))
+    if name == "limUpp":
+        return _group(sub("e")) + "^" + _group(sub("lim"))
+    if name == "acc":
+        return _ACC_LATEX.get(_prop(e, "accPr", "chr", "̂") or "̂", r"\hat") + "{" + sub("e") + "}"
+    if name == "bar":
+        return (r"\underline" if _prop(e, "barPr", "pos") == "bot" else r"\overline") + "{" + sub("e") + "}"
+    if name == "groupChr":
+        return r"\underbrace{" + sub("e") + "}"
+    if name == "eqArr":
+        return r"\begin{aligned} " + r" \\ ".join(to_latex(c) for c in e if _local(c) == "e") + r" \end{aligned}"
+    if name.endswith("Pr") or name in ("ctrlPr",):
+        return ""
+    return kids()
+
+
+# ── Văn bản có $...$ ────────────────────────────────────────────────────────────────────────────────────────
+
+# $$...$$ (công thức riêng dòng) hoặc $...$ (trong dòng) theo quy tắc của pandoc: sau $ mở và trước $ đóng không phải
+# khoảng trắng, $ đóng không đứng ngay trước chữ số → "$100 và $200" vẫn là chữ thường. \$ = ký tự $.
+_MATH = re.compile(r"\$\$(?P<display>.+?)\$\$|(?<![\\$])\$(?P<inline>[^\s$](?:[^$]*?[^\s\\$])?)\$(?!\d)", re.S)
+
+
+def split_math(text: str) -> list[tuple[str, str]]:
+    """'Diện tích $S = \\pi r^2$.' → [('text','Diện tích '), ('inline','S = \\pi r^2'), ('text','.')]."""
+    out, pos = [], 0
+    for m in _MATH.finditer(text):
+        if not re.search(r"[\w\\]", m.group("display") or m.group("inline") or ""):
+            continue  # "$...$" khi nói về cú pháp: không có chữ/số/lệnh → không phải công thức
+        if m.start() > pos:
+            out.append(("text", text[pos:m.start()]))
+        out.append(("display", m.group("display").strip()) if m.group("display") is not None
+                   else ("inline", m.group("inline")))
+        pos = m.end()
+    if pos < len(text):
+        out.append(("text", text[pos:]))
+    return [(k, v.replace(r"\$", "$") if k == "text" else v) for k, v in out]
+
+
+def fix_newlines(text: str) -> str:
+    """Model đôi khi gửi "\\n" dạng chữ thay vì xuống dòng thật. Chỉ đổi ở phần chữ thường và khi sau đó không phải
+    chữ cái ASCII — trong công thức "\\neq", "\\nabla" là lệnh LaTeX."""
+    out = []
+    for kind, value in split_math(text):
+        if kind == "text":
+            out.append(re.sub(r"\\n(?![A-Za-z])", "\n", value).replace("$", r"\$"))
+        else:
+            out.append(f"$${value}$$" if kind == "display" else f"${value}$")
+    return "".join(out)
+
+
+def has_math(text: str) -> bool:
+    return any(k != "text" for k, _ in split_math(text))
