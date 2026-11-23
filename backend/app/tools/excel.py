@@ -176,3 +176,53 @@ def excel_add_sheet(args: AddSheetArgs, ctx: ToolCtx) -> dict:
     return {"added": [s.name for s in args.sheets]}
 
 
+# ---------- Ghi ----------
+
+class CellWrite(BaseModel):
+    ref: str = Field(description="Địa chỉ ô, ví dụ B2")
+    value: Value = Field(
+        description="Giá trị mới. Chuỗi bắt đầu bằng '=' là công thức (cú pháp Excel tiếng Anh, ví dụ =SUM(B2:B10)). "
+                    "null để xoá ô.")
+
+
+class WriteCellsArgs(BaseModel):
+    file: str = FILE
+    sheet: str = SHEET
+    cells: list[CellWrite] = Field(description=f"Danh sách ô cần ghi, tối đa {MAX_WRITE_CELLS}")
+
+
+@tool("excel_write_cells", "Ghi giá trị hoặc công thức vào các ô. Kết quả liệt kê các ô có dữ liệu cũ đã bị ghi đè.",
+      WriteCellsArgs, kind="xlsx", writes=True)
+def excel_write_cells(args: WriteCellsArgs, ctx: ToolCtx) -> dict:
+    if len(args.cells) > MAX_WRITE_CELLS:
+        raise ToolError(f"Tối đa {MAX_WRITE_CELLS} ô mỗi lần ghi")
+    for c in args.cells:
+        try:
+            coordinate_to_tuple(c.ref)
+        except ValueError:
+            raise ToolError(f"Địa chỉ ô không hợp lệ: {c.ref}")
+    _check_selection(ctx, args.sheet, [c.ref for c in args.cells])
+    wb = _load(ctx)
+    ws = _sheet(wb, args.sheet)
+    overwritten, formula_issues = [], []
+    for c in args.cells:
+        value = c.value
+        if isinstance(value, str) and value.startswith("="):
+            value, problems = check_formula(value, wb.sheetnames)
+            if problems:
+                formula_issues.append({"ref": c.ref, "problems": problems})
+        old = ws[c.ref].value
+        if old not in (None, "") and old != value:
+            overwritten.append({"ref": c.ref, "old": _val(old)})
+        ws[c.ref] = value
+    if formula_issues:
+        # Không ghi gì cả: công thức lỗi sẽ hiện #NAME?/#REF! trong Excel
+        raise ToolError(f"Công thức có lỗi, chưa ghi ô nào: {formula_issues[:10]}")
+    wb.save(ctx.path)
+    out = {"written": len(args.cells)}
+    if overwritten:
+        out["overwritten"] = overwritten[:20]
+        out["note"] = f"Đã ghi đè {len(overwritten)} ô có dữ liệu — nhắc người dùng nếu họ không yêu cầu điều này"
+    return out
+
+
