@@ -15,7 +15,7 @@ Lỗi trả về dạng `{"detail": "thông báo tiếng Việt"}`.
 | GET | `/api/sessions/{sid}` | Một phiên |
 | PATCH | `/api/sessions/{sid}` | Đổi tên `{"title": "..."}` |
 | DELETE | `/api/sessions/{sid}` | Xoá phiên cùng mọi tệp, phiên bản, ảnh, lịch sử (không hoàn tác được) |
-| GET | `/api/sessions/{sid}/messages` | Lịch sử hiển thị `[{id, role: user\|model, text, turn_id}]` |
+| GET | `/api/sessions/{sid}/messages` | Lịch sử hiển thị `[{id, role: user\|model, text, turn_id, sources}]` |
 | POST | `/api/sessions/{sid}/undo-last` | Hoàn tác mọi thay đổi tệp của yêu cầu gần nhất (409 nếu không có) |
 | GET | `/api/sessions/{sid}/turns` | Chỉ số từng yêu cầu: `status, steps, tool_calls, tool_errors, first_token_ms, duration_ms, input_tokens, output_tokens, provider, model` |
 | GET | `/api/sessions/{sid}/assets` | Tên các ảnh đã gửi (`anh-1.jpg`, …) |
@@ -39,6 +39,12 @@ Lỗi trả về dạng `{"detail": "thông báo tiếng Việt"}`.
 | POST | `/api/files/{fid}/restore/{n}` | Khôi phục nội dung phiên bản n thành **phiên bản mới** (hoàn tác được) |
 | PUT | `/api/files/{fid}/cells` | Người dùng sửa ô trực tiếp trên lưới: `{sheet, cells: [{ref, value}]}` (≤ 500 ô). `"=..."` là công thức, `"3,5"`/`"3.5"` thành số, `""`/`null` xoá ô. Ghi qua `excel_write_cells` (kiểm tra công thức, ghi nguyên tử) → mỗi lần là một phiên bản. Trả `{file, diff, summary}`; công thức lỗi → 422 |
 | GET | `/api/files/{fid}/equations` | Công thức toán trong tệp Word theo thứ tự: `[{latex, display}]` — bản in vẽ lại bằng KaTeX |
+| GET | `/api/files/{fid}/suggestions` | Các đề xuất Word đang chờ duyệt. Trả `{revision, suggestions: [{id, paragraph, before, after}]}` |
+| POST | `/api/files/{fid}/suggestions/{id}/resolve` | Nhận `{revision, decision: "accept" \| "reject"}` và trả `{file, diff, summary}`. Tệp hoặc đề xuất đã đổi trả 409 |
+| POST | `/api/files/{fid}/source-location` | Nhận `{revision, target}` và trả `{target, version}`. Tệp nguồn đã đổi trả 409 |
+
+`/content` và `/outline` nhận tham số `revision` để kiểm tra mã SHA-256 của nội dung trước khi hiển thị nguồn.
+Với Word, `/outline` hỗ trợ `start` và `limit` để đọc một phần dàn ý. Chỉ số đoạn bắt đầu từ 0.
 
 `OfficeFile = {id, name, kind: xlsx|docx|pptx, current_version, oldest_version, latest_version}`
 — nút Hoàn tác bật khi `current > oldest`, Làm lại bật khi `current < latest`.
@@ -70,6 +76,7 @@ Khi bật: mọi API phiên/tệp/WebSocket cần đăng nhập (401) và chỉ 
 |---|---|---|
 | GET | `/api/settings` | `{provider, models, ollama_base_url, pii_masking, has_key: {gemini, openai}, render_available}` |
 | PUT | `/api/settings` | Sửa một phần, có hiệu lực từ yêu cầu chat kế tiếp |
+| POST | `/api/settings/models/fetch` | Nhận `{provider, api_key?, ollama_base_url?, custom_base_url?}` và trả `{models, latency_ms}`. Dùng khoá nhập mới hoặc khoá đã lưu. Thử kết nối bằng API danh sách model, giữ nguyên cài đặt đã lưu. Khi bật đăng nhập, yêu cầu quyền quản trị. |
 
 ```jsonc
 // PUT /api/settings — mọi trường đều tuỳ chọn
@@ -79,6 +86,19 @@ Khi bật: mọi API phiên/tệp/WebSocket cần đăng nhập (401) và chỉ 
  "pii_masking": true,
  "api_keys": {"gemini": "AIza..."}}   // chỉ ghi; "" = xoá khoá đã lưu. Không bao giờ được trả về.
 ```
+
+Nhà cung cấp `custom` dùng `custom_name`, `custom_base_url`, `models.custom` và khoá tuỳ chọn `api_keys.custom`. Base URL trỏ đến API tương thích OpenAI hỗ trợ `GET /models` và `POST /chat/completions`. Khi đổi Base URL, khoá đã lưu chỉ được thay bằng khoá được nhập cho địa chỉ mới.
+
+## Skill
+
+| Method | Path | Hành vi |
+| --- | --- | --- |
+| GET | `/api/skills` | Danh mục skill đang bật |
+| GET | `/api/skills/manage` | Danh mục quản trị kèm nội dung |
+| POST | `/api/skills` | Nhập hoặc thay thế skill theo tên trong `{content}` |
+| PUT, PATCH, DELETE | `/api/skills/{name}` | Thay `{content}`, đổi `{enabled}` hoặc xóa skill đã nhập |
+
+Đường dẫn quản trị và các thao tác ghi dùng quyền quản trị khi bật đăng nhập. `SKILL.md` tối đa 16 KiB và gồm YAML `name`, `description` cùng hướng dẫn Markdown.
 
 ## WebSocket `/ws/sessions/{sid}`
 
@@ -91,7 +111,8 @@ Phiên không tồn tại → đóng với mã `4404`.
  "text": "Tô đỏ các giá trị âm",
  "images": [{"mime": "image/jpeg", "data": "<base64>"}],          // tuỳ chọn
  "selection": {"file": "dt.xlsx", "sheet": "Doanh thu", "range": "B2:D10"},   // tuỳ chọn
- "active_file": "dt.xlsx"}                                          // tệp đang hiển thị = đối tượng mặc định
+ "active_file": "dt.xlsx",                                          // tệp đang hiển thị = đối tượng mặc định
+ "skill": "ra-soat-van-ban"}                // tùy chọn, chỉ áp dụng cho lượt chat thường
 {"type": "confirm.response", "id": "<id từ confirm.request>", "approved": true}
 {"type": "cancel"}                                                   // dừng lượt đang chạy
 ```
@@ -99,21 +120,29 @@ Phiên không tồn tại → đóng với mã `4404`.
 `selection` theo loại tệp: Excel `{file, sheet, range}`, Word `{file, paragraphs: [0, 2]}`,
 PowerPoint `{file, slides: [1]}` (chỉ số từ 0).
 
+Lệnh nhanh gửi thêm `quick_action: {action, version}` cùng tệp và vùng chọn.
+`action` nhận `word_shorten`, `word_fix_spelling`, `word_formalize`, `excel_summarize` hoặc
+`excel_explain_formula`. Lệnh Word tạo Track Changes, lệnh Excel chỉ đọc vùng đã chọn.
+
 ### Server → client
 
 | type | Trường | Ý nghĩa |
 |---|---|---|
 | `turn.start` | `turn_id, provider, model` | Bắt đầu xử lý |
 | `message.delta` | `text` | Một đoạn chữ model đang viết |
-| `message.done` | `text` | Câu trả lời hoàn chỉnh (thay cho các delta) |
+| `message.done` | `text, sources` | Câu trả lời hoàn chỉnh (thay cho các delta) và những nguồn đã dẫn |
 | `tool.start` | `id, name, args` | Bắt đầu gọi tool |
 | `tool.result` / `tool.error` | `id, name, result` | Kết quả tool (`result.error` khi lỗi) |
 | `file.changed` | `file_id, file_name, version, summary, diff` | Tệp vừa đổi/được tạo → tải lại xem trước, tô màu diff |
-| `confirm.request` | `id, tool, args` | Cần xác nhận thao tác phá huỷ (tự từ chối sau 120 s) |
+| `confirm.request` | `id, tool, args` | Xác nhận thao tác Office. Tự từ chối sau 120 s. |
 | `session.title` | `title` | Tên phiên vừa được đặt |
 | `turn.cancelled` | | Lượt đã dừng theo yêu cầu |
 | `error` | `message` | Lỗi hiển thị cho người dùng |
 | `turn.end` | `turn_id` | Kết thúc lượt (luôn được gửi) |
+
+Nguồn có dạng `{id, file_id, file_name, version, revision, target}`. `id` khớp dấu `[S1]`, `[S2]`
+trong câu trả lời. `target` là `{kind: "docx", paragraph}` hoặc `{kind: "xlsx", sheet, range}`.
+Tin nhắn cũ trả `sources: []`.
 
 ### Định dạng diff
 
@@ -132,3 +161,28 @@ PowerPoint `{file, slides: [1]}` (chỉ số từ 0).
 // pptx — slide có chữ, ghi chú hoặc vị trí hình thay đổi
 {"slides": [{"index": 0, "before": "Tiêu đề\nCũ", "after": "Tiêu đề\nMới"}]}
 ```
+## Workspace cục bộ
+
+Các API sau hoạt động khi bật `LOCAL_WORKSPACE_ENABLED` trên Windows, qua địa chỉ loopback của giao diện đã cấu hình. Đường dẫn tệp tương đối so với thư mục được cấp bởi hộp thoại của hệ điều hành. Dùng `/` giữa các thư mục.
+
+| Phương thức và đường dẫn | Nội dung |
+| --- | --- |
+| `GET /api/workspaces/capability` | Trả `enabled` để giao diện quyết định có hiện nút mở workspace. |
+| `GET /api/workspaces?cursor=` | Liệt kê workspace đã lưu của người dùng. |
+| `DELETE /api/workspaces/{id}` | Gỡ khỏi danh sách và ngắt kết nối. Chọn lại cùng thư mục để mở workspace cùng các phiên và quyền đã lưu. |
+| `POST /api/workspaces` | Mở bộ chọn thư mục. Truyền `workspace_id` khi kết nối lại. Hủy chọn trả 204. |
+| `POST /api/workspaces/{id}/connection` | Kết nối lại thư mục đã lưu sau khi xác minh định danh trên ổ đĩa. |
+| `DELETE /api/workspaces/{id}/connection` | Ngắt quyền truy cập thư mục trong tiến trình hiện tại. |
+| `GET /api/workspaces/{id}/entries?directory=&cursor=` | Liệt kê từng thư mục, kèm quyền hiệu lực và đường dẫn các ngoại lệ. |
+| `GET /api/workspaces/{id}/file-rules?cursor=` | Đọc các ngoại lệ, kể cả với các tên tệp chưa tồn tại. |
+| `GET /api/workspaces/{id}/file-rules/effective?path=&directory=` | Đọc quyền hiệu lực, quyền bị chặn trực tiếp và quyền kế thừa từ thư mục cha. |
+| `PUT /api/workspaces/{id}/file-rules` | Lưu `relative_path` và danh sách `denied` gồm `read`, `edit`, `delete`, `create`. Đặt `directory: true` để áp dụng cho cả thư mục và cây con, dùng đường dẫn rỗng cho thư mục gốc. Danh sách rỗng xóa ngoại lệ trực tiếp. |
+| `GET /api/workspaces/{id}/content?path=` | Tải nội dung tệp gốc dưới dạng nhị phân. |
+| `GET /api/workspaces/{id}/preview?path=` | Đọc bản xem trước. Khi truy cập từ nguồn trích dẫn có thêm `revision` và `paragraph` hoặc `sheet` cùng `cells`. |
+| `GET /api/workspaces/{id}/history?path=` | Liệt kê các bản đã lưu trước khi sửa, kèm revision hiện tại. |
+| `POST /api/workspaces/{id}/restore` | Khôi phục bản lưu với `path`, `snapshot` và `revision` hiện tại. |
+| `GET /api/workspaces/{id}/suggestions?path=` | Liệt kê các đề xuất sửa Word đang chờ duyệt. |
+| `POST /api/workspaces/{id}/suggestions` | Duyệt đề xuất theo `path`, `suggestion_id`, `decision` và `revision`. |
+| `PUT /api/workspaces/{id}/cells` | Sửa một ô Excel với `path`, `revision`, `sheet`, `ref` và `value`. |
+
+`POST /api/sessions` nhận `workspace_id` để mở một phiên gắn với thư mục cục bộ. WebSocket phiên gửi `workspace.changed` với đường dẫn tương đối của tệp khi công cụ thay đổi cây tệp hoặc nội dung.

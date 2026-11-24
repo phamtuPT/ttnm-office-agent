@@ -1,6 +1,8 @@
-import { Check, ChevronRight, FilePen, ImagePlus, LoaderCircle, Mic, SendHorizontal, Square, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
-import type { ChatItem, Selection } from "../types";
+import { translator, useLocale, type Locale } from "../locale";
+import { Check, ChevronRight, FilePen, ImagePlus, LoaderCircle, Mic, Save, SendHorizontal, Square, X } from "lucide-react";
+import { useEffect, useId, useRef, useState } from "react";
+import { api, EXTENSIONS_CHANGED } from "../api";
+import type { ChatItem, QuickActionDraft, Selection, SkillOption, Source, TurnAdditions } from "../types";
 import { TOOL_LABELS } from "../types";
 import type { OutgoingImage } from "../useChatSocket";
 import { Markdown } from "./Markdown";
@@ -11,13 +13,16 @@ interface Props {
   items: ChatItem[];
   busy: boolean;
   connected: boolean;
-  activeFile: string | null;
+  needsSave?: boolean;
+  onSaveDraft?: () => void;
   selection: Selection | null;
   onClearSelection: () => void;
-  onSend: (text: string, images: OutgoingImage[]) => void;
+  onSend: (text: string, images: OutgoingImage[], quick?: QuickActionDraft, additions?: TurnAdditions) => void | boolean;
+  quickDraft?: QuickActionDraft | null;
+  quickValid?: (draft: QuickActionDraft) => boolean;
+  onOpenSource?: (source: Source) => void;
   onCancel: () => void;
   onOpenFile: (fileId: string) => void;
-  onError: (msg: string) => void;
 }
 
 const MAX_IMAGE_MB = 10;
@@ -30,9 +35,9 @@ export function isAnchor(s: Selection) {
   return !b || a === b;
 }
 
-export function describeSelection(s: Selection) {
+export function describeSelection(s: Selection, locale: Locale = "vi") {
   if (s.range) return `${s.file} › ${s.sheet}!${s.range}`;
-  if (s.paragraphs) return `${s.file} › đoạn ${s.paragraphs.map((i) => i + 1).join(", ")}`;
+  if (s.paragraphs) return translator(locale)("{0} › đoạn {1}", s.file, s.paragraphs.map((i) => i + 1).join(", "));
   if (s.slides) return `${s.file} › slide ${s.slides.map((i) => i + 1).join(", ")}`;
   return s.file;
 }
@@ -62,11 +67,50 @@ export function toBlocks(items: ChatItem[]): Block[] {
 }
 
 export function ChatPanel(p: Props) {
+  const { locale, t: tr } = useLocale();
   const [text, setText] = useState("");
+  const [skills, setSkills] = useState<SkillOption[]>([]);
+  const [skill, setSkill] = useState("");
+  const [skillIndex, setSkillIndex] = useState(0);
+  const [skillMenuDismissed, setSkillMenuDismissed] = useState(false);
+  const [quick, setQuick] = useState<QuickActionDraft | null>(null);
+  const [pending, setPending] = useState<QuickActionDraft | null>(null);
   const [interim, setInterim] = useState("");
+  const [composerError, setComposerError] = useState("");
   const [images, setImages] = useState<{ name: string; url: string; img: OutgoingImage }[]>([]);
   const endRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const skillMenuId = useId();
+  const activeSkillRef = useRef<HTMLDivElement>(null);
+  const attachmentRef = useRef<HTMLInputElement>(null);
+  const lastDraft = useRef<QuickActionDraft | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    const load = () => {
+      api.skills().then((items) => {
+        if (active) { setSkills(items); setSkill((id) => items.some((item) => item.name === id) ? id : ""); }
+      }).catch(() => {});
+    };
+    load();
+    window.addEventListener(EXTENSIONS_CHANGED, load);
+    return () => { active = false; window.removeEventListener(EXTENSIONS_CHANGED, load); };
+  }, []);
+
+  const useDraft = (draft: QuickActionDraft) => {
+    setText(draft.text);
+    setQuick(draft);
+    setPending(null);
+    inputRef.current?.focus();
+  };
+
+  useEffect(() => {
+    const draft = p.quickDraft;
+    if (!draft || lastDraft.current === draft) return;
+    lastDraft.current = draft;
+    if (text.trim()) setPending(draft);
+    else useDraft(draft);
+  }, [p.quickDraft, text]);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -74,104 +118,183 @@ export function ChatPanel(p: Props) {
 
 
   const addImages = async (files: FileList | null) => {
+    if (!files?.length) return;
+    setComposerError("");
     for (const f of Array.from(files ?? [])) {
       if (!IMAGE_TYPES.includes(f.type)) {
-        p.onError(`${f.name}: chỉ nhận ảnh PNG, JPEG, WEBP, HEIC, GIF`);
+        setComposerError(tr("{0}: chỉ nhận ảnh PNG, JPEG, WEBP, HEIC, GIF", f.name));
         continue;
       }
       if (f.size > MAX_IMAGE_MB * 1024 * 1024) {
-        p.onError(`${f.name}: ảnh vượt quá ${MAX_IMAGE_MB} MB`);
+        setComposerError(tr("{0}: ảnh vượt quá {1} MB", f.name, MAX_IMAGE_MB));
         continue;
       }
-      const img = await readAsBase64(f);
-      setImages((xs) => [...xs, { name: f.name, url: URL.createObjectURL(f), img }]);
+      try {
+        const img = await readAsBase64(f);
+        setImages((xs) => [...xs, { name: f.name, url: URL.createObjectURL(f), img }]);
+      } catch {
+        setComposerError(tr("Không đọc được ảnh {0}. Hãy chọn lại.", f.name));
+      }
     }
   };
 
-  const canSend = p.connected && !p.busy && (text.trim().length > 0 || images.length > 0);
+  const staleQuick = !!quick && p.quickValid?.(quick) === false;
+  const skillLabel = (name: string) => name === "ra-soat-van-ban" ? tr("Rà soát văn bản") : name;
+  const query = /^\s*\/([^\s/]*)$/.exec(text)?.[1]?.toLowerCase();
+  const showSkills = query !== undefined && !skillMenuDismissed && !quick && !pending;
+  const matches = showSkills ? skills.filter(({ name }) =>
+    name.toLowerCase().includes(query) || skillLabel(name).toLowerCase().includes(query)) : [];
+  const activeIndex = Math.min(skillIndex, matches.length - 1);
+  const chooseSkill = (name: string) => {
+    setSkill(name);
+    setText("");
+    setSkillIndex(0);
+    inputRef.current?.focus();
+  };
+  useEffect(() => {
+    activeSkillRef.current?.scrollIntoView?.({ block: "nearest" });
+  }, [activeIndex]);
+  const canSend = p.connected && !p.needsSave && !p.busy && !pending && !staleQuick && !showSkills
+    && (text.trim().length > 0 || images.length > 0);
   const submit = () => {
     if (!canSend) return;
-    p.onSend(text.trim(), images.map((x) => x.img));
+    const attachments = images.map((x) => x.img);
+    const sent = quick ? p.onSend(text.trim(), attachments, quick) : skill
+      ? p.onSend(text.trim(), attachments, undefined, { skill })
+      : p.onSend(text.trim(), attachments);
+    if (sent === false) return;
+    setQuick(null);
+    setSkill("");
     setText("");
     setImages([]);
+    setComposerError("");
   };
 
   return (
-    <section className="chat" aria-label="Hội thoại">
+    <section className="chat" aria-label={tr("Hội thoại")}>
       <div className="chat-log" aria-live="polite">
         {p.items.length === 0 && (
           <div className="chat-empty">
-            <h2>Bạn cần làm gì với tệp?</h2>
-            <p>Gõ, nói hoặc dán ảnh. Trợ lý nêu kế hoạch, làm trực tiếp trên tệp đang mở và báo lại chỗ đã sửa. Muốn sửa đúng một vùng thì chọn vùng đó trên khung xem trước trước khi gửi.</p>
+            <h2>{tr("Bạn cần làm gì với tệp?")}</h2>
+            <p>{tr("Gõ, nói hoặc dán ảnh. Trợ lý nêu kế hoạch, làm trực tiếp trên tệp đang mở và báo lại chỗ đã sửa. Muốn sửa đúng một vùng thì chọn vùng đó trên khung xem trước trước khi gửi.")}</p>
           </div>
         )}
         {toBlocks(p.items).map((b, i) =>
-          b.kind === "tools" ? <ToolLog key={i} items={b.items} /> : <ChatRow key={i} item={b} onOpenFile={p.onOpenFile} />,
+          b.kind === "tools" ? <ToolLog key={i} items={b.items} /> : <ChatRow key={i} item={b} onOpenFile={p.onOpenFile} onOpenSource={p.onOpenSource} />,
         )}
-        {p.busy && !p.items.some((x) => x.kind === "text" && x.streaming) && <div className="notice">Đang xử lý…</div>}
+        {p.busy && !p.items.some((x) => x.kind === "text" && x.streaming) && <div className="notice">{tr("Đang xử lý…")}</div>}
         <div ref={endRef} />
       </div>
 
       <div className="context-chips">
-        {p.activeFile && !p.selection && (
-          <span className="chip muted" title="Không nói tệp nào thì trợ lý làm trên tệp đang mở">Tệp đang mở: <b>{p.activeFile}</b></span>
-        )}
+        {!quick && skill && <span className="chip">
+          <b>{skillLabel(skill)}</b>
+          <button type="button" onClick={() => { setSkill(""); inputRef.current?.focus(); }}
+            aria-label={tr("Bỏ Skill {0}", skillLabel(skill))}><X size={14} aria-hidden /></button>
+        </span>}
         {p.selection && (isAnchor(p.selection) ? (
-          <span className="chip muted" title="Một ô chỉ là vị trí bắt đầu, trợ lý vẫn được ghi ra các ô khác. Kéo chọn nhiều ô để giới hạn vùng sửa.">
-            Ô đang chọn: <b>{describeSelection(p.selection)}</b>
-            <button onClick={p.onClearSelection} aria-label="Bỏ ô đang chọn"><X size={14} aria-hidden /></button>
+          <span className="chip muted" title={tr("Một ô chỉ là vị trí bắt đầu, trợ lý vẫn được ghi ra các ô khác. Kéo chọn nhiều ô để giới hạn vùng sửa.")}>
+            <b>{p.selection.range}</b>
+            <button onClick={p.onClearSelection} aria-label={tr("Bỏ ô đang chọn")}><X size={14} aria-hidden /></button>
           </span>
         ) : (
-          <span className="chip" title="Trợ lý chỉ được sửa trong vùng này">
-            Chỉ sửa trong: <b>{describeSelection(p.selection)}</b>
-            <button onClick={p.onClearSelection} aria-label="Bỏ vùng chọn"><X size={14} aria-hidden /></button>
+          <span className="chip" title={tr("Trợ lý chỉ được sửa trong vùng này")}>
+            {!p.selection.range && tr("Chỉ sửa trong:")}
+            <b>{p.selection.range ?? describeSelection(p.selection, locale)}</b>
+            <button onClick={p.onClearSelection} aria-label={tr("Bỏ vùng chọn")}><X size={14} aria-hidden /></button>
           </span>
         ))}
         {images.map((x, i) => (
           <span className="chip img" key={i}>
             <img src={x.url} alt="" />
             {x.name}
-            <button onClick={() => setImages((xs) => xs.filter((_, j) => j !== i))} aria-label={`Bỏ ảnh ${x.name}`}><X size={14} aria-hidden /></button>
+            <button onClick={() => setImages((xs) => xs.filter((_, j) => j !== i))} aria-label={tr("Bỏ ảnh {0}", x.name)}><X size={14} aria-hidden /></button>
           </span>
         ))}
       </div>
 
       <div className="composer">
+        {showSkills && <div className="skill-suggestions">
+          <div id={skillMenuId} role="listbox" aria-label={tr("Chọn Skill")}>
+            {matches.map((item, index) => <div key={item.name} id={`${skillMenuId}-${index}`} role="option"
+              aria-selected={index === activeIndex} ref={index === activeIndex ? activeSkillRef : undefined}
+              className="skill-suggestion" onMouseDown={(e) => e.preventDefault()} onClick={() => chooseSkill(item.name)}>
+              <b>{skillLabel(item.name)}</b>
+              {item.description && <span className="hint">{item.description}</span>}
+            </div>)}
+          </div>
+          {!matches.length && <p role="status" className="hint">{tr("Không có Skill phù hợp.")}</p>}
+        </div>}
+        {p.needsSave && <div className="hint" role="status">{tr("Lưu tệp trước khi gửi. Nội dung và ảnh đính kèm được giữ lại.")}</div>}
+        {!p.connected && <div className="hint" role="status">{tr("Đang kết nối tới máy chủ. Bản nháp vẫn được giữ.")}</div>}
+        {pending && <div className="draft-choice" role="status">
+          <span>{tr("Bạn đang có yêu cầu chưa gửi.")}</span>
+          <button type="button" className="btn" onClick={() => useDraft(pending)}>{tr("Thay bằng lệnh nhanh")}</button>
+          <button type="button" className="btn" onClick={() => { setPending(null); inputRef.current?.focus(); }}>{tr("Giữ bản nháp")}</button>
+        </div>}
+        {quick && <div className="draft-choice">
+          <span role="status">{staleQuick ? tr("Tệp hoặc vùng chọn đã đổi. Hãy chọn lại lệnh nhanh.") : describeSelection(quick.selection, locale)}</span>
+          <button type="button" className="btn" onClick={() => { setQuick(null); inputRef.current?.focus(); }}>{tr("Bỏ lệnh nhanh")}</button>
+        </div>}
         <textarea
           ref={inputRef}
           value={text}
-          placeholder={p.connected ? "Nhập hoặc nói yêu cầu…" : "Đang kết nối tới máy chủ…"}
-          onChange={(e) => setText(e.target.value)}
+          placeholder={p.connected
+            ? tr(quick || skill || !skills.length ? "Nhập hoặc nói yêu cầu…" : "Nhập hoặc nói yêu cầu… · / để chọn Skill")
+            : tr("Đang kết nối tới máy chủ…")}
+          aria-autocomplete="list"
+          aria-controls={showSkills ? skillMenuId : undefined}
+          aria-activedescendant={activeIndex >= 0 ? `${skillMenuId}-${activeIndex}` : undefined}
+          onFocus={() => setSkillMenuDismissed(false)}
+          onBlur={() => setSkillMenuDismissed(true)}
+          onChange={(e) => {
+            setText(e.target.value);
+            setSkillMenuDismissed(false);
+            setSkillIndex(0);
+          }}
           onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+            if (e.nativeEvent.isComposing) return;
+            if (showSkills && e.key === "Escape") {
               e.preventDefault();
-              submit();
+              e.stopPropagation();
+              setSkillMenuDismissed(true);
+            } else if (showSkills && matches.length && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+              e.preventDefault();
+              setSkillIndex((activeIndex + (e.key === "ArrowDown" ? 1 : matches.length - 1)) % matches.length);
+            } else if (e.key === "Enter" && !e.shiftKey) {
+              e.preventDefault();
+              if (showSkills && matches[activeIndex]) chooseSkill(matches[activeIndex].name);
+              else submit();
             }
           }}
-          onPaste={(e) => addImages(e.clipboardData.files)}
+          onPaste={(e) => { addImages(e.clipboardData.files); }}
           rows={2}
-          aria-label="Yêu cầu"
+          aria-label={tr("Yêu cầu")}
         />
         {interim && <div className="interim" aria-live="polite"><Mic size={14} aria-hidden /> {interim}</div>}
+        {composerError && <div className="hint composer-error" role="alert">{composerError}</div>}
         <div className="composer-actions">
-          <label className="btn icon ghost" title="Đính kèm ảnh (hoặc dán ảnh vào ô soạn)">
+          <button type="button" className="btn icon ghost" title={tr("Đính kèm ảnh (hoặc dán ảnh vào ô soạn)")}
+            aria-label={tr("Đính kèm ảnh")} onClick={() => attachmentRef.current?.click()}>
             <ImagePlus size={18} aria-hidden />
-            <span className="sr-only">Đính kèm ảnh</span>
-            <input type="file" accept={IMAGE_TYPES.join(",")} multiple hidden
-              onChange={(e) => { addImages(e.target.files); e.target.value = ""; }} />
-          </label>
+          </button>
+          <input ref={attachmentRef} type="file" accept={IMAGE_TYPES.join(",")} multiple hidden
+            onChange={(e) => { addImages(e.target.files); e.target.value = ""; }} />
           <VoiceButton
             sessionId={p.sessionId}
             onFinal={(t) => { setText((x) => (x ? x.trimEnd() + " " : "") + t); inputRef.current?.focus(); }}
             onInterim={setInterim}
-            onError={p.onError}
+            onStart={() => setComposerError("")}
+            onError={setComposerError}
           />
-          <span className="hint">Enter gửi · Shift+Enter xuống dòng</span>
+          <span className="hint">{tr("Enter gửi · Shift+Enter xuống dòng")}</span>
           <span className="spacer" />
           {p.busy ? (
-            <button className="btn danger" onClick={p.onCancel}><Square size={14} aria-hidden /> Dừng</button>
+            <button className="btn danger" onClick={p.onCancel}><Square size={14} aria-hidden /> {tr("Dừng")}</button>
+          ) : p.needsSave && p.onSaveDraft ? (
+            <button type="button" className="btn solid" onClick={p.onSaveDraft}><Save size={16} aria-hidden /> {tr("Lưu tệp")}</button>
           ) : (
-            <button className="btn solid" onClick={submit} disabled={!canSend}><SendHorizontal size={16} aria-hidden /> Gửi</button>
+            <button className="btn solid" onClick={submit} disabled={!canSend}><SendHorizontal size={16} aria-hidden /> {tr("Gửi")}</button>
           )}
         </div>
       </div>
@@ -180,21 +303,22 @@ export function ChatPanel(p: Props) {
 }
 
 function ToolLog({ items }: { items: ToolItem[] }) {
+  const { t: tr } = useLocale();
   const [open, setOpen] = useState<number | null>(null);
   return (
-    <div className="term" role="log" aria-label="Các bước trợ lý đã làm">
-      <div className="term-head"><i /><i /><i /> <span>công cụ · {items.length} bước</span></div>
+    <div className="term" role="log" aria-label={tr("Các bước trợ lý đã làm")}>
+      <div className="term-head"><i /><i /><i /> <span>{tr("công cụ ·")} {items.length} {tr("bước")}</span></div>
       {items.map((t, i) => {
         const mark = {
-          running: <LoaderCircle size={14} className="run spin" aria-label="đang chạy" />,
-          ok: <Check size={14} className="ok" aria-label="xong" />,
-          error: <X size={14} className="err" aria-label="lỗi" />,
+          running: <LoaderCircle size={14} className="run spin" aria-label={tr("đang chạy")} />,
+          ok: <Check size={14} className="ok" aria-label={tr("xong")} />,
+          error: <X size={14} className="err" aria-label={tr("lỗi")} />,
         }[t.status];
         return (
           <div key={i}>
             <button className="term-line" onClick={() => setOpen(open === i ? null : i)} aria-expanded={open === i}>
               <ChevronRight size={14} className="prompt" aria-hidden /> {t.name} {mark}{" "}
-              <span className="lbl">{TOOL_LABELS[t.name] ?? ""}</span>
+              <span className="lbl">{tr(TOOL_LABELS[t.name] ?? "")}</span>
               {t.status === "error" && t.result?.error ? <span className="err"> — {String(t.result.error)}</span> : null}
             </button>
             {open === i && <pre>{JSON.stringify({ args: t.args, result: t.result }, null, 2)}</pre>}
@@ -205,7 +329,10 @@ function ToolLog({ items }: { items: ToolItem[] }) {
   );
 }
 
-function ChatRow({ item, onOpenFile }: { item: ChatItem; onOpenFile: (id: string) => void }) {
+function ChatRow({ item, onOpenFile, onOpenSource }: {
+  item: ChatItem; onOpenFile: (id: string) => void; onOpenSource?: (source: Source) => void;
+}) {
+  const { t: tr } = useLocale();
   switch (item.kind) {
     case "text": {
       if (item.role === "user") return <div className="msg user">{item.text}</div>;
@@ -214,14 +341,14 @@ function ChatRow({ item, onOpenFile }: { item: ChatItem; onOpenFile: (id: string
       const isPlan = /^\s*①/.test(first);
       return (
         <div className={`msg model md ${item.streaming ? "cursor" : ""}`}>
-          {isPlan && <div className="plan"><Markdown text={first} inline /></div>}
-          <Markdown text={isPlan ? rest.join("\n") : item.text} />
+          {isPlan && <div className="plan"><Markdown text={first} inline sources={item.sources} onOpenSource={onOpenSource} /></div>}
+          <Markdown text={isPlan ? rest.join("\n") : item.text} sources={item.sources} onOpenSource={onOpenSource} />
         </div>
       );
     }
     case "change":
       return (
-        <button className="change" onClick={() => onOpenFile(item.fileId)} title="Mở tệp để xem thay đổi">
+        <button className="change" onClick={() => onOpenFile(item.fileId)} title={tr("Mở tệp để xem thay đổi")}>
           <FilePen size={16} aria-hidden /><span><b>{item.fileName}</b> · v{item.version} — {item.summary}</span>
         </button>
       );

@@ -2,11 +2,19 @@
 
 Tesseract là tuỳ chọn: Docker đã cài sẵn (tesseract-ocr-vie); máy không có thì available() = False.
 """
+import csv
+import io
 import shutil
 import subprocess
+from bisect import bisect_right
 from pathlib import Path
 
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageOps
+
 from ..config import get_settings
+
+
+Rule = tuple[int, int]
 
 
 def tesseract() -> str | None:
@@ -19,13 +27,117 @@ def available() -> bool:
 
 
 def ocr(image: Path, lang: str = "vie+eng", timeout: float = 60) -> str:
+    return recognize(image, lang, timeout)[0]
+
+
+def _rules(profile: bytes) -> list[Rule]:
+    # At least about two thirds of the projection must have a local contrast edge.
+    spans: list[Rule] = []
+    for position, coverage in enumerate(profile):
+        if coverage < 165:
+            continue
+        if spans and position - spans[-1][1] <= 3:
+            spans[-1] = (spans[-1][0], position)
+        else:
+            spans.append((position, position))
+    return [(start, end) for start, end in spans if end - start <= 8]
+
+
+def _grid(mask: Image.Image, rotated: bool) -> tuple[list[Rule], list[Rule]] | None:
+    width, height = mask.size
+    horizontal = mask.resize((1, height), Image.Resampling.BOX).tobytes()
+    rows = _rules(horizontal)
+    if rotated:
+        # Ignore near-full-width edges introduced by the borders of a rotated page.
+        rows = [(start, end) for start, end in rows if max(horizontal[start:end + 1]) < 231]
+    if len(rows) < 3 or any(b[0] - a[1] < 14 for a, b in zip(rows, rows[1:])):
+        return None
+
+    strip = mask.crop((0, rows[0][0], width, rows[-1][1] + 1))
+    cols = _rules(strip.resize((width, 1), Image.Resampling.BOX).tobytes())
+    if rotated:
+        middle = sum(rows[len(rows) // 2]) // 2
+        rule = mask.crop((0, middle, width, middle + 1)).tobytes()
+        connected = []
+        for start, end in cols:
+            left = sum(value >= 128 for value in rule[max(0, start - 9):start])
+            right = sum(value >= 128 for value in rule[end + 1:end + 10])
+            if min(left, right) >= 4 or max(left, right) >= 7:
+                connected.append((start, end))
+        cols = connected
+    if len(cols) < 3 or any(b[0] - a[1] < 14 for a, b in zip(cols, cols[1:])):
+        return None
+    return cols, rows
+
+
+def _prepare_grid(image: Image.Image) -> tuple[bytes, list[float], list[float]] | None:
+    contrast = ImageOps.autocontrast(image, cutoff=0.5)
+    mask = ImageChops.subtract(contrast.filter(ImageFilter.MaxFilter(11)), contrast)
+    mask = mask.point(lambda value: 255 if value >= 27 else 0)
+    # Score both axes before calling OCR. Small tilts are common in photographed tables.
+    angles = [0] + [angle for step in range(1, 8) for angle in (step, -step)]
+    for angle in angles:
+        candidate = mask.rotate(angle, Image.Resampling.BILINEAR) if angle else mask
+        grid = _grid(candidate, rotated=bool(angle))
+        if grid is not None:
+            break
+    else:
+        return None
+
+    cols, rows = grid
+    if angle:
+        contrast = contrast.rotate(angle, Image.Resampling.BICUBIC, fillcolor=contrast.getpixel((0, 0)))
+    draw = ImageDraw.Draw(contrast)
+    for start, end in rows:
+        draw.rectangle((cols[0][0] - 2, start - 1, cols[-1][1] + 2, end + 1), fill=255)
+    for start, end in cols:
+        draw.rectangle((start - 1, rows[0][0] - 2, end + 1, rows[-1][1] + 2), fill=255)
+    buffer = io.BytesIO()
+    contrast.save(buffer, "PNG")
+    return buffer.getvalue(), [(a + b) / 2 for a, b in cols], [(a + b) / 2 for a, b in rows]
+
+
+def _read_grid(tsv: str, cols: list[float], rows: list[float]) -> tuple[str, list[list[str]]]:
+    table = [[[] for _ in cols[1:]] for _ in rows[1:]]
+    lines: dict[tuple[str, str, str], list[str]] = {}
+    for word in csv.DictReader(io.StringIO(tsv), delimiter="\t", quoting=csv.QUOTE_NONE):
+        if word["level"] != "5" or not word["text"].strip():
+            continue
+        text = word["text"].strip()
+        line = (word["block_num"], word["par_num"], word["line_num"])
+        lines.setdefault(line, []).append(text)
+        x = int(word["left"]) + int(word["width"]) / 2
+        y = int(word["top"]) + int(word["height"]) / 2
+        col = bisect_right(cols, x) - 1
+        row = bisect_right(rows, y) - 1
+        if 0 <= row < len(rows) - 1 and 0 <= col < len(cols) - 1:
+            table[row][col].append(text)
+    return "\n".join(" ".join(words) for words in lines.values()), [
+        [" ".join(words) for words in row] for row in table
+    ]
+
+
+def recognize(image: Path, lang: str = "vie+eng", timeout: float = 60) -> tuple[str, list[list[str]] | None]:
+    """Read text and, when detected, the cells inside a ruled grid."""
     exe = tesseract()
     if exe is None:
         raise RuntimeError("Máy chủ chưa cài Tesseract OCR")
-    r = subprocess.run([exe, str(image), "stdout", "-l", lang, "--psm", "6"], capture_output=True, timeout=timeout)
-    if r.returncode != 0:
-        raise RuntimeError(r.stderr.decode("utf-8", "ignore")[:300])
-    return r.stdout.decode("utf-8", "ignore").strip()
+    try:
+        with Image.open(image) as src:
+            grid = _prepare_grid(src.convert("L")) if src.width * src.height <= 2048 ** 2 else None
+    except (OSError, Image.DecompressionBombError) as exc:
+        raise RuntimeError("Không đọc được ảnh") from exc
+
+    command = [exe, "stdin" if grid else str(image), "stdout", "-l", lang, "--psm", "6"]
+    if grid:
+        command.append("tsv")
+    result = subprocess.run(command, input=grid[0] if grid else None, capture_output=True, timeout=timeout)
+    if result.returncode != 0:
+        raise RuntimeError(result.stderr.decode("utf-8", "ignore")[:300])
+    output = result.stdout.decode("utf-8", "ignore")
+    if grid:
+        return _read_grid(output, grid[1], grid[2])
+    return output.strip(), None
 
 
 def _levenshtein(a: str, b: str) -> int:

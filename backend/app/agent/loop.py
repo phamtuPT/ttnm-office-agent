@@ -3,6 +3,7 @@
 Sự kiện gửi ra qua `emit` (đặc tả: docs/API.md):
   message.delta, tool.start, tool.result, tool.error, file.changed, message.done
 """
+import re
 import time
 from dataclasses import dataclass, field
 from typing import Awaitable, Callable
@@ -28,6 +29,7 @@ class TurnStats:
     tool_errors: int = 0
     input_tokens: int = 0
     output_tokens: int = 0
+    sources: list[dict] = field(default_factory=list)
 
 
 async def run_turn(*, provider: LLMProvider, executor: ToolExecutor, history: list[dict], user_raw: dict,
@@ -41,7 +43,21 @@ async def run_turn(*, provider: LLMProvider, executor: ToolExecutor, history: li
     """
     stats = stats or TurnStats()
     hist = history + [user_raw]
-    tools = declarations()
+    allowed = executor.allowed_tools
+    tools = [tool for tool in declarations() if (allowed is None and not tool["name"].startswith("workspace_"))
+             or (allowed is not None and tool["name"] in allowed)]
+    sources: dict[tuple, dict] = {}
+    marker = re.compile(r"\[(S\d+)\]")
+    system += ("\nKhi câu hỏi cần dữ liệu trong tệp Word hoặc Excel, đọc đoạn/vùng liên quan bằng word_inspect "
+               "hoặc excel_read_range. Trích mã nguồn dạng [S1] sau ý tương ứng và chỉ dùng mã do công cụ trả trong lượt này.")
+    workspace_mode = getattr(executor, "workspace_mode", False)
+    if workspace_mode:
+        system += ("\nWorkspace cục bộ: dùng workspace_list_files để tìm tệp, truyền đường dẫn tương đối, "
+                   "dùng công cụ Office hoặc văn bản phù hợp. Chỉ dùng nguồn mà ứng dụng cấp quyền.")
+    if allowed and (not workspace_mode or executor.quick_version is not None):
+        system += ("\nLệnh nhanh Word: chỉ tạo Track Changes bằng word_suggest_edit trong vùng chọn."
+                   if "word_suggest_edit" in allowed else
+                   "\nLệnh nhanh Excel: chỉ đọc ô hoặc vùng đã chọn bằng excel_read_range, kể cả khi chỉ chọn một ô.")
     show = pii.unmask_text if pii else (lambda s: s)
 
     def mark_first() -> None:
@@ -49,10 +65,14 @@ async def run_turn(*, provider: LLMProvider, executor: ToolExecutor, history: li
             stats.first_token_ms = int((time.monotonic() - stats.started) * 1000)
 
     async def on_text(t: str) -> None:
+        if workspace_mode:
+            executor.access.verify()
         mark_first()
         await emit({"type": "message.delta", "text": show(t)})
 
     for _ in range(max_steps):
+        if workspace_mode:
+            executor.access.verify()
         stats.steps += 1
         turn = await provider.stream_turn(hist, system, tools, on_text)
         if turn.tool_calls:
@@ -65,8 +85,12 @@ async def run_turn(*, provider: LLMProvider, executor: ToolExecutor, history: li
             if not text.strip():
                 text = f"(Model không trả lời, lý do: {turn.finish_reason or 'không rõ'})"
                 raw = provider.model_text_message(text)
-            out.append(("model", show(text), raw))
-            await emit({"type": "message.done", "text": show(text)})
+            known = {s["id"]: s for s in sources.values()}
+            used = dict.fromkeys(code for code in marker.findall(text) if code in known)
+            stats.sources = [known[code] for code in used]
+            display = marker.sub(lambda m: m[0] if m[1] in known else "", show(text))
+            out.append(("model", display, raw))
+            await emit({"type": "message.done", "text": display, "sources": stats.sources})
             return
 
         results = []
@@ -76,14 +100,31 @@ async def run_turn(*, provider: LLMProvider, executor: ToolExecutor, history: li
             stats.tool_calls += 1
             r = (ToolResult(False, {"error": call.error}) if call.error
                  else await executor.run(call.name, args))
+            if workspace_mode:
+                executor.access.verify()
             stats.tool_errors += 0 if r.ok else 1
             shown = r.for_model()
+            shown.pop("workspace_revision", None)
             await emit({"type": "tool.result" if r.ok else "tool.error", "id": call.id, "name": call.name,
                         "result": shown})
+            if workspace_mode:
+                if r.ok and "workspace_change" in r.data:
+                    await emit({"type": "workspace.changed", "file": r.data["file"], "change": r.data["workspace_change"],
+                                "files": r.data.get("files", [r.data["file"]])})
             for c in r.changes:
                 await emit({"type": "file.changed", "file_id": c.file_id, "file_name": c.file_name,
                             "version": c.version, "summary": c.summary, "diff": c.diff})
-            results.append((call, pii.mask(shown) if pii else shown, r.images))
+            codes = []
+            for source in r.sources:
+                target = source["target"]
+                key = (source["file_id"], source["revision"], *target.values())
+                known = sources.get(key)
+                if known is None:
+                    known = {**source, "id": f"S{len(sources) + 1}"}
+                    sources[key] = known
+                codes.append({"id": known["id"], **target})
+            model_result = {**shown, "sources": codes} if codes else shown
+            results.append((call, pii.mask(model_result) if pii else model_result, r.images))
 
         tool_raw = provider.tool_results_message(results)
         out += [("model", show(turn.text), turn.raw), ("tool", "", tool_raw)]

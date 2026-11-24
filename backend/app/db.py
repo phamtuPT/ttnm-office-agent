@@ -8,7 +8,7 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-from sqlalchemy import JSON, DateTime, Float, ForeignKey, Integer, String, Text, create_engine, event, inspect
+from sqlalchemy import JSON, DateTime, Float, ForeignKey, Integer, String, Text, create_engine, event, false, inspect
 from sqlalchemy.engine import Engine, make_url
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, sessionmaker
@@ -63,12 +63,28 @@ class SusResponse(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
 
+class Workspace(Base):
+    __tablename__ = "workspaces"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_id)
+    user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    root_id: Mapped[str] = mapped_column(String(100), unique=True)
+    root_path: Mapped[str | None] = mapped_column(Text, nullable=True)
+    archived: Mapped[bool] = mapped_column(server_default=false())
+    display_name: Mapped[str] = mapped_column(String(255))
+    ancestors: Mapped[list] = mapped_column(JSON, default=list)
+    rules: Mapped[dict] = mapped_column(JSON, default=dict)
+    epoch: Mapped[int] = mapped_column(Integer, default=0)
+
+
 class ChatSession(Base):
     __tablename__ = "chat_sessions"
     id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_id)
     user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", name="fk_chat_sessions_user_id"), nullable=True,
                                                 index=True)  # null = chế độ một người
     title: Mapped[str] = mapped_column(String(200), default="Phiên mới")
+    workspace_id: Mapped[str | None] = mapped_column(ForeignKey("workspaces.id"), nullable=True)
+    workspace_file: Mapped[str | None] = mapped_column(String, nullable=True)
+    workspace_files: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
     # Bảng ánh xạ ⟦EMAIL_1⟧ → giá trị thật khi bật ẩn danh PII (không bao giờ gửi cho LLM)
     pii_map: Mapped[dict] = mapped_column(JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
@@ -84,6 +100,7 @@ class Turn(Base):
     id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_id)
     session_id: Mapped[str] = mapped_column(ForeignKey("chat_sessions.id"), index=True)
     request: Mapped[str] = mapped_column(Text, default="")
+    workspace_epoch: Mapped[int | None] = mapped_column(Integer, nullable=True)
     status: Mapped[str] = mapped_column(String(16), default="running")  # running|done|cancelled|error
     provider: Mapped[str] = mapped_column(String(32), default="")
     model: Mapped[str] = mapped_column(String(100), default="")
@@ -115,6 +132,7 @@ class Message(Base):
     text: Mapped[str] = mapped_column(Text, default="")
     fmt: Mapped[str] = mapped_column(String(16), default="")
     raw: Mapped[dict] = mapped_column(JSON)
+    sources: Mapped[list[dict] | None] = mapped_column(JSON, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
     session: Mapped[ChatSession] = relationship(back_populates="messages")

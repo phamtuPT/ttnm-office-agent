@@ -38,7 +38,7 @@ docs/       Đề xuất, phân công, tài liệu thiết kế
 
 ```bash
 cp .env.example .env            # điền GEMINI_API_KEY (hoặc nhập sau trên giao diện) và POSTGRES_PASSWORD
-docker compose up --build       # http://localhost:3000 (kèm PostgreSQL)
+docker compose up --build       # http://127.0.0.1:3001 (kèm PostgreSQL)
 ```
 
 Thêm Ollama chạy trên máy: `docker compose --profile ollama up --build`, đặt `OLLAMA_BASE_URL=http://ollama:11434/v1`
@@ -75,6 +75,31 @@ npm run dev                     # http://localhost:5173
 
 Backend chạy cổng khác: `BACKEND_URL=http://localhost:8010 npm run dev`.
 
+### Workspace cục bộ trên Windows
+
+Chạy backend trong phiên Windows đang đăng nhập, với Python có Tkinter và ổ NTFS cục bộ. Từ thư mục `backend` chạy:
+
+```powershell
+$env:LOCAL_WORKSPACE_ENABLED = 'true'
+$env:LOCAL_WORKSPACE_ORIGIN = 'http://127.0.0.1:3000'
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --no-proxy-headers
+```
+
+Từ thư mục `frontend`, chạy:
+
+```powershell
+$env:BACKEND_URL = 'http://127.0.0.1:8000'
+npm run dev -- --host 127.0.0.1 --port 3000 --strictPort
+```
+
+Mở `http://127.0.0.1:3000`. Nếu đổi địa chỉ giao diện cục bộ, đặt `LOCAL_WORKSPACE_ORIGIN` ở backend đúng bằng địa chỉ đó. Bấm **+** để mở hộp thoại workspace, rồi chọn **Tạo nơi làm việc mới** để mở trình chọn thư mục của Windows. Chọn xong sẽ vào trang **Quyền của agent**. Bấm tab workspace đã lưu để mở lại, kể cả sau khi khởi động lại backend. Với workspace cũ chưa có đường dẫn, ứng dụng tìm thư mục theo định danh NTFS đã lưu. Các phiên của cùng workspace dùng chung ngoại lệ quyền.
+
+Có thể chọn thư mục con của một workspace đã lưu để tạo workspace riêng. Quyền của agent được cấu hình theo từng workspace.
+
+Agent được Xem, Sửa, Xóa và Tạo trong thư mục đã chọn theo quyền hiệu lực. Dùng **Quyền** cạnh tệp hoặc thư mục. Quyền bị chặn ở thư mục cha áp dụng cho mọi thư mục và tệp bên dưới. Workspace chỉ liệt kê và cho thao tác với .docx, .doc, .pptx, .ppt, .xlsx và .xls. Công cụ chỉnh nội dung hỗ trợ .docx, .pptx và .xlsx với giới hạn 20 MB mỗi tệp. Xóa tệp gốc luôn yêu cầu xác nhận. Bản Docker và máy chủ dùng chung sử dụng luồng tải tệp.
+
+**Tải tệp** hoặc kéo thả tệp Office vào phiên sẽ lưu bản sao vào thư mục gốc của workspace. Phiên ghi nhớ các tab tài liệu, tệp đang mở và hiển thị ảnh thu nhỏ trong danh sách phiên. Word có chế độ bản in, Excel dùng lưới chỉnh sửa và PowerPoint hiện ảnh slide nếu có LibreOffice. **Hoàn tác yêu cầu** áp dụng cho các tệp đã sửa trong lượt gần nhất có thay đổi. Nếu tệp đã thay đổi sau lượt đó, hãy xem lịch sử của từng tệp. Phân tích Python dùng sandbox đã cấu hình và chỉ nhận các tệp workspace mà agent được đọc.
+
 **Kiểm thử**
 
 ```bash
@@ -95,6 +120,11 @@ cd backend && python -m eval.layout_eval                              # tỉ l�
 
 Phiếu SUS cho buổi thử nghiệm với người dùng: mở `http://localhost:5173/#/sus`, kết quả ở `#/sus/ket-qua`.
 
+## Skill
+
+Với nhà cung cấp AI đã cấu hình, trợ lý có thể tự chọn một Skill đang bật dựa vào tên, mô tả và nội dung yêu cầu. Skill được chọn thủ công ưu tiên cho lượt đó.
+
+- Trong **Cài đặt → Skill**, nhập tệp `SKILL.md` (UTF-8, tối đa 16 KiB), xem trước rồi lưu. Tệp gồm YAML `name`, `description` và hướng dẫn Markdown. Chọn Skill ngay cạnh ô chat để áp dụng cho lượt gửi.
 ## Quy ước
 
 - Không commit `.env`, `storage/`, tệp người dùng thật.

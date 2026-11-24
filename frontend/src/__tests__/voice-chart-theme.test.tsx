@@ -63,6 +63,29 @@ describe("VoiceButton", () => {
     await act(async () => fireEvent.click(screen.getByRole("button")));
     expect(onError.mock.calls[0][0]).toMatch(/gõ yêu cầu/);
   });
+
+  it("bấm lại để dùng ghi âm khi dịch vụ nhận dạng của trình duyệt lỗi", async () => {
+    let instance: { onerror?: (event: { error: string }) => void };
+    class FakeRecognition {
+      constructor() { instance = this; }
+      onerror?: (event: { error: string }) => void;
+      start() {}
+      abort() {}
+    }
+    const getUserMedia = vi.fn().mockRejectedValue(new Error("no device"));
+    vi.stubGlobal("webkitSpeechRecognition", FakeRecognition);
+    vi.stubGlobal("MediaRecorder", class {});
+    vi.stubGlobal("navigator", { mediaDevices: { getUserMedia } });
+    const { VoiceButton } = await import("../components/VoiceButton");
+    const onError = vi.fn();
+    render(<VoiceButton sessionId="s" onFinal={() => {}} onInterim={() => {}} onError={onError} />);
+    fireEvent.click(screen.getByRole("button"));
+    act(() => instance.onerror?.({ error: "network" }));
+    expect(onError.mock.lastCall?.[0]).toMatch(/bấm lại/i);
+    expect(getUserMedia).not.toHaveBeenCalled();
+    await act(async () => fireEvent.click(screen.getByRole("button")));
+    expect(getUserMedia).toHaveBeenCalledWith({ audio: true });
+  });
 });
 
 describe("readRange (biểu đồ SVG)", () => {

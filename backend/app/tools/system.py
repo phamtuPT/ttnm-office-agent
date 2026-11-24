@@ -1,6 +1,8 @@
 """Tool hệ thống: tự kiểm tra bằng thị giác, hoàn tác theo lời nói, so sánh, ảnh, OCR, phân tích dữ liệu."""
 import base64
 import io
+import json
+from pathlib import Path
 
 import httpx
 from PIL import Image
@@ -148,16 +150,20 @@ class OcrArgs(BaseModel):
     image: str = Field(description="Tên ảnh, xem [Ảnh đính kèm]")
 
 
-@tool("ocr_image", "Nhận dạng chữ trong ảnh bằng OCR cục bộ (Tesseract) — dùng để đối chiếu khi ảnh mờ hoặc "
-      "người dùng không muốn gửi ảnh lên đám mây.", OcrArgs, available=ocr.available)
+@tool("ocr_image", "Nhận dạng chữ và ô trong bảng có đường kẻ bằng OCR cục bộ (Tesseract). "
+      "Trả văn bản và trường table khi nhận diện được bảng vừa giới hạn kết quả.", OcrArgs, available=ocr.available)
 def ocr_image(args: OcrArgs, ctx: ToolCtx) -> dict:
     src = asset_path(ctx, args.image)
     if not ocr.available():
         return {"available": False, "note": "Máy chủ chưa cài Tesseract OCR"}
     try:
-        return {"available": True, "text": ocr.ocr(src)[:8000]}
+        text, table = ocr.recognize(src)
     except RuntimeError as e:
         raise ToolError(str(e))
+    result = {"available": True, "text": text[:8000]}
+    if table and len(json.dumps(table, ensure_ascii=False)) <= 8000:
+        result["table"] = table
+    return result
 
 
 # ---------- Phân tích dữ liệu trong sandbox ----------
@@ -183,6 +189,12 @@ async def run_python(args: RunPythonArgs, ctx: ToolCtx) -> dict:
         raise ToolError("Chưa bật sandbox chạy Python (SANDBOX_URL). Hãy phân tích bằng công thức Excel thay thế")
     inputs = {}
     for name in args.files:
+        if ctx.workspace_input:
+            alias = Path(name).name
+            if alias.casefold() in {item.casefold() for item in inputs}:
+                raise ToolError("Các tệp đầu vào trùng tên. Hãy chọn tệp có tên khác nhau.")
+            inputs[alias] = base64.b64encode(ctx.workspace_input(name)).decode()
+            continue
         f = next((x for x in ctx.files if x["name"] == name), None)
         if f is None:
             raise ToolError(f"Không có tệp '{name}'")
@@ -209,6 +221,14 @@ async def run_python(args: RunPythonArgs, ctx: ToolCtx) -> dict:
             out["outputs"].append({"file": name, "saved_as_image": asset})
             images.append((img, mime))
         elif ext in ("xlsx", "docx", "pptx"):
+            if ctx.workspace_output:
+                try:
+                    saved = ctx.workspace_output(name, data)
+                except (OSError, ToolError) as error:
+                    out["outputs"].append({"file": name, "error": str(error)})
+                    continue
+                out["outputs"].append({"file": name, "saved_as": saved})
+                continue
             nf = store.create_file(ctx.db, ctx.session_id, name, data, source="run_python", turn_id=ctx.turn_id)
             out["outputs"].append({"file": name, "saved_as": nf.name})
             changes.append(FileChange(nf.id, nf.name, 1, "Tạo tệp mới từ phân tích", {"created": True}))

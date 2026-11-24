@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./api";
-import type { ChatItem, ConfirmRequest, FileDiff, Selection, ServerEvent } from "./types";
+import type { ChatItem, ConfirmRequest, FileDiff, QuickAction, Selection, ServerEvent, TurnAdditions } from "./types";
 
 interface Handlers {
   onFileChanged: (fileId: string, diff: FileDiff) => void;
+  onWorkspaceChanged?: (event: Extract<ServerEvent, { type: "workspace.changed" }>) => void;
   onTitle: (title: string) => void;
   onError: (message: string) => void;
 }
@@ -26,24 +27,50 @@ export function useChatSocket(sessionId: string | null, handlers: Handlers) {
   useEffect(() => {
     if (!sessionId) return;
     let closed = false;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    let delay = 1000;
     setItems([]);
+    setConnected(false);
+    setBusy(false);
+    setConfirm(null);
     api.messages(sessionId).then((msgs) =>
-      setItems(msgs.map((m) => ({ kind: "text", role: m.role, text: m.text }))),
+      !closed && setItems(msgs.map((m) => ({ kind: "text", role: m.role, text: m.text, sources: m.sources }))),
     );
 
     const proto = location.protocol === "https:" ? "wss" : "ws";
-    const ws = new WebSocket(`${proto}://${location.host}/ws/sessions/${sessionId}`);
-    wsRef.current = ws;
-    ws.onopen = () => setConnected(true);
-    ws.onclose = () => {
-      setConnected(false);
-      setBusy(false);
-      if (!closed) h.current.onError("Mất kết nối tới máy chủ. Hãy tải lại trang.");
+    const connect = () => {
+      const ws = new WebSocket(`${proto}://${location.host}/ws/sessions/${sessionId}`);
+      wsRef.current = ws;
+      const active = () => !closed && wsRef.current === ws;
+      ws.onopen = () => {
+        if (!active()) return;
+        delay = 1000;
+        setConnected(true);
+      };
+      ws.onclose = (event) => {
+        if (!active()) return;
+        setConnected(false);
+        setBusy(false);
+        setConfirm(null);
+        setItems((xs) => xs.map((x) => x.kind === "text" && x.streaming ? { ...x, streaming: false } : x));
+        if (event.code === 4401 || event.code === 4404) {
+          h.current.onError("Không mở được kết nối cho phiên này. Hãy tải lại trang.");
+          return;
+        }
+        retry = setTimeout(connect, delay);
+        delay = Math.min(delay * 2, 5000);
+      };
+      ws.onmessage = (e) => {
+        if (active()) handle(JSON.parse(e.data) as ServerEvent);
+      };
     };
-    ws.onmessage = (e) => handle(JSON.parse(e.data) as ServerEvent);
+    connect();
     return () => {
       closed = true;
-      ws.close();
+      clearTimeout(retry);
+      const ws = wsRef.current;
+      wsRef.current = null;
+      ws?.close();
     };
   }, [sessionId]);
 
@@ -52,11 +79,16 @@ export function useChatSocket(sessionId: string | null, handlers: Handlers) {
       case "turn.start":
         setBusy(true);
         break;
+      case "skill.selected":
+        setItems((xs) => [...xs, { kind: "notice", text: `Tự chọn Skill: ${ev.name === "ra-soat-van-ban" ? "Rà soát văn bản" : ev.name}` }]);
+        break;
       case "turn.end":
         setBusy(false);
+        setConfirm(null);
         setItems((xs) => xs.map((x) => (x.kind === "text" && x.streaming ? { ...x, streaming: false } : x)));
         break;
       case "turn.cancelled":
+        setConfirm(null);
         setItems((xs) => [...xs, { kind: "notice", text: "Đã dừng theo yêu cầu." }]);
         break;
       case "message.delta":
@@ -70,7 +102,7 @@ export function useChatSocket(sessionId: string | null, handlers: Handlers) {
       case "message.done":
         setItems((xs) => {
           const last = xs[xs.length - 1];
-          const done: ChatItem = { kind: "text", role: "model", text: ev.text };
+          const done: ChatItem = { kind: "text", role: "model", text: ev.text, sources: ev.sources };
           return last?.kind === "text" && last.streaming ? [...xs.slice(0, -1), done] : [...xs, done];
         });
         break;
@@ -94,6 +126,9 @@ export function useChatSocket(sessionId: string | null, handlers: Handlers) {
         setItems((xs) => addChange(xs, { kind: "change", fileId: ev.file_id, fileName: ev.file_name, version: ev.version, summary: ev.summary }));
         h.current.onFileChanged(ev.file_id, ev.diff);
         break;
+      case "workspace.changed":
+        h.current.onWorkspaceChanged?.(ev);
+        break;
       case "confirm.request":
         setConfirm({ id: ev.id, tool: ev.tool, args: ev.args });
         break;
@@ -106,12 +141,16 @@ export function useChatSocket(sessionId: string | null, handlers: Handlers) {
     }
   };
 
-  const send = useCallback((text: string, images: OutgoingImage[], selection: Selection | null, activeFile: string | null) => {
-    wsRef.current?.send(JSON.stringify({ type: "chat", text, images, selection, active_file: activeFile }));
+  const send = useCallback((text: string, images: OutgoingImage[], selection: Selection | null, activeFile: string | null,
+                            quickAction?: QuickAction, additions?: TurnAdditions) => {
+    const ws = wsRef.current;
+    if (ws?.readyState !== WebSocket.OPEN) return false;
+    ws.send(JSON.stringify({ type: "chat", text, images, selection, active_file: activeFile, quick_action: quickAction, ...additions }));
     setItems((xs) => [
       ...xs,
       { kind: "text", role: "user", text: images.length ? `${text}\n[${images.length} ảnh]` : text },
     ]);
+    return true;
   }, []);
 
   const cancel = useCallback(() => wsRef.current?.send(JSON.stringify({ type: "cancel" })), []);

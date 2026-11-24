@@ -20,6 +20,131 @@ def _session(c):
     return c.post("/api/sessions").json()["id"]
 
 
+def test_fetch_models_uses_draft_key_and_does_not_save(monkeypatch):
+    import httpx
+
+    def respond(request):
+        assert request.headers["x-goog-api-key"] == "draft-key"
+        if request.url.params.get("pageToken"):
+            return httpx.Response(200, json={"models": [{"name": "models/gemini-3.5-flash-lite",
+                                                         "supportedGenerationMethods": ["generateContent"]}]})
+        return httpx.Response(200, json={"models": [{"name": "models/embedding",
+                                                    "supportedGenerationMethods": ["embedContent"]}],
+                                        "nextPageToken": "next"})
+
+    client = httpx.Client(transport=httpx.MockTransport(respond))
+    monkeypatch.setattr("app.api.settings._model_client", lambda: client, raising=False)
+    with _client() as c:
+        before = c.get("/api/settings").json()
+        response = c.post("/api/settings/models/fetch", json={"provider": "gemini", "api_key": "draft-key"})
+        assert response.status_code == 200
+        assert response.json()["models"] == ["gemini-3.5-flash-lite"]
+        assert "draft-key" not in response.text
+        assert c.get("/api/settings").json() == before
+
+
+def test_fetch_models_reports_invalid_key_without_upstream_details(monkeypatch):
+    import httpx
+
+    client = httpx.Client(transport=httpx.MockTransport(
+        lambda request: httpx.Response(401, json={"error": {"message": "secret-key"}})))
+    monkeypatch.setattr("app.api.settings._model_client", lambda: client)
+    with _client() as c:
+        response = c.post("/api/settings/models/fetch", json={"provider": "openai", "api_key": "secret-key"})
+        assert response.status_code == 422
+        assert "401" in response.json()["detail"]
+        assert "secret-key" not in response.text
+
+
+def test_custom_provider_settings_and_catalog(monkeypatch, db, request):
+    import httpx
+    from app.db import AppSetting
+    from app.llm import get_provider
+    from app.runtime_settings import KEY, RuntimeConfig
+
+    row = db.get(AppSetting, KEY)
+    previous = row.value if row else None
+
+    def restore_settings():
+        current = db.get(AppSetting, KEY)
+        if previous is not None:
+            current.value = previous
+        elif current is not None:
+            db.delete(current)
+        db.commit()
+
+    request.addfinalizer(restore_settings)
+
+    def respond(request):
+        assert request.url.path == "/v1/models"
+        assert request.headers.get("Authorization") == (
+            "Bearer custom-key" if request.url.host == "provider.example" else None
+        )
+        return httpx.Response(200, json={"data": [{"id": "custom-model"}]})
+
+    monkeypatch.setattr("app.api.settings._model_client", lambda: httpx.Client(
+        transport=httpx.MockTransport(respond)))
+    with _client() as c:
+        patch = {"provider": "custom", "custom_name": "My Provider",
+                 "custom_base_url": "https://provider.example/v1/",
+                 "models": {"custom": {"agent": "custom-model", "lite": "small-model"}},
+                 "api_keys": {"custom": "custom-key"}}
+        draft = {k: patch[k] for k in ("provider", "custom_base_url")}
+        assert c.post("/api/settings/models/fetch", json={**draft, "api_key": "custom-key"}).json()["models"] == ["custom-model"]
+        response = c.put("/api/settings", json=patch)
+        assert response.status_code == 200
+        saved = c.get("/api/settings").json()
+        assert saved["custom_name"] == "My Provider"
+        assert saved["has_key"]["custom"]
+        assert "custom-key" not in response.text
+        provider = get_provider(RuntimeConfig(**saved, api_keys=patch["api_keys"]))
+        assert (provider.base_url, provider.model, provider.lite_model) == (
+            "https://provider.example/v1", "custom-model", "small-model")
+        assert c.post("/api/settings/models/fetch", json=draft).status_code == 200
+        changed = {**draft, "custom_base_url": "https://other.example/v1"}
+        assert c.post("/api/settings/models/fetch", json=changed).status_code == 200
+        assert c.put("/api/settings", json=changed).json()["has_key"]["custom"] is False
+        assert c.put("/api/settings", json={**changed, "custom_base_url": "file:///tmp"}).status_code == 400
+
+
+def test_review_word_suggestions_individually():
+    from docx import Document
+    from app.tools.word import _suggest
+
+    doc = Document()
+    doc.add_paragraph().add_run("Giữ chữ đậm").bold = True
+    doc.add_paragraph("Cũ " * 120)
+    _suggest(doc, 0, "Giữ chữ đậm")
+    _suggest(doc, 1, "Mới")
+    buf = io.BytesIO()
+    doc.save(buf)
+    with _client() as c:
+        sid = _session(c)
+        fid = c.post(f"/api/sessions/{sid}/files", files={"file": ("a.docx", buf.getvalue())}).json()["id"]
+        url = f"/api/files/{fid}/suggestions"
+        review = c.get(url).json()
+        first, second = review["suggestions"]
+        assert len(second["before"]) > 300
+        action = f"{url}/{first['id']}/resolve"
+        from concurrent.futures import ThreadPoolExecutor
+
+        body = {"revision": review["revision"], "decision": "accept"}
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            responses = list(executor.map(lambda _: c.post(action, json=body), range(2)))
+        assert sorted(r.status_code for r in responses) == [200, 409]
+        response = next(r for r in responses if r.status_code == 200)
+        assert response.json()["file"]["current_version"] == 2
+        assert c.post(action, json={"revision": review["revision"], "decision": "reject"}).status_code == 409
+        review = c.get(url).json()
+        assert review["suggestions"] == [second]
+        assert c.post(f"{url}/{second['id']}/resolve", json={"revision": review["revision"], "decision": "reject"}).status_code == 200
+        result = Document(io.BytesIO(c.get(f"/api/files/{fid}/content").content))
+        assert result.paragraphs[0].runs[0].bold
+        assert result.paragraphs[1].text == "Cũ " * 120
+        assert c.post(f"/api/files/{fid}/undo").status_code == 200
+        assert c.get(url).json()["suggestions"] == [second]
+
+
 def test_upload_outline_and_chat_over_ws():
     with _client() as c:
         sid = _session(c)
@@ -54,6 +179,70 @@ def test_rejects_bad_uploads():
             z.writestr("xl/vbaProject.bin", b"macro")
         r = c.post(f"/api/sessions/{sid}/files", files={"file": ("m.xlsx", buf.getvalue(), XLSX)})
         assert r.status_code == 400 and "macro" in r.json()["detail"]
+
+
+def test_source_metadata_survives_reload_and_checks_revision(monkeypatch):
+    from docx import Document
+    from app.llm.mock import MockProvider
+
+    provider = MockProvider([
+        {"tool_calls": [
+            {"name": "excel_read_range", "args": {"file": "a.xlsx", "sheet": "Doanh thu", "range": "A1:B2"}},
+            {"name": "word_inspect", "args": {"file": "b.docx"}},
+        ]},
+        {"text": "Dữ liệu [S1]; báo cáo [S2] [S99]"},
+    ])
+    monkeypatch.setattr("app.api.ws.get_provider", lambda cfg: provider)
+    with _client() as c:
+        sid = _session(c)
+        f = c.post(f"/api/sessions/{sid}/files", files={"file": ("a.xlsx", xlsx_bytes(), XLSX)}).json()
+        doc = Document()
+        doc.add_paragraph("Báo cáo đối chiếu")
+        buf = io.BytesIO()
+        doc.save(buf)
+        word = c.post(f"/api/sessions/{sid}/files", files={"file": ("b.docx", buf.getvalue())}).json()
+        with c.websocket_connect(f"/ws/sessions/{sid}") as ws:
+            events = _chat(ws, {"type": "chat", "text": "Đọc nguồn"})
+        done = next(e for e in events if e["type"] == "message.done")
+        source, word_source = done["sources"]
+        assert "S99" not in done["text"]
+        assert source["file_id"] == f["id"]
+        assert source["target"] == {"kind": "xlsx", "sheet": "Doanh thu", "range": "A1:B2"}
+        assert word_source["file_id"] == word["id"]
+        assert word_source["target"] == {"kind": "docx", "paragraph": 0}
+        assert c.get(f"/api/sessions/{sid}/messages").json()[-1]["sources"] == [source, word_source]
+        url = f"/api/files/{f['id']}/source-location"
+        body = {"revision": source["revision"], "target": source["target"]}
+        assert c.post(url, json=body).status_code == 200
+        edited = c.put(f"/api/files/{f['id']}/cells", json={"sheet": "Doanh thu", "cells": [{"ref": "A1", "value": "Đã đổi"}]})
+        assert edited.status_code == 200
+        assert c.post(url, json=body).status_code == 409
+        assert c.get(f"/api/files/{f['id']}/content", params={"revision": source["revision"]}).status_code == 409
+
+
+def test_quick_excel_only_reads_the_selected_cell(monkeypatch):
+    from app.llm.mock import MockProvider
+
+    read = {"name": "excel_read_range", "args": {"file": "a.xlsx", "sheet": "Doanh thu", "range": "A1"}}
+    provider = MockProvider([
+        {"tool_calls": [
+            {**read, "args": {**read["args"], "range": "A1:B2"}},
+            {"name": "excel_write_cells", "args": {}},
+            read,
+        ]},
+        {"text": "Ô đã chọn [S1]"},
+    ])
+    monkeypatch.setattr("app.api.ws.get_provider", lambda cfg: provider)
+    with _client() as c:
+        sid = _session(c)
+        c.post(f"/api/sessions/{sid}/files", files={"file": ("a.xlsx", xlsx_bytes(), XLSX)})
+        with c.websocket_connect(f"/ws/sessions/{sid}") as ws:
+            events = _chat(ws, {"type": "chat", "text": "Tóm tắt", "active_file": "a.xlsx",
+                                "selection": {"file": "a.xlsx", "sheet": "Doanh thu", "range": "A1"},
+                                "quick_action": {"action": "excel_summarize", "version": 1}})
+        assert len([e for e in events if e["type"] == "tool.error"]) == 2
+        assert not any(e["type"] == "file.changed" for e in events)
+        assert next(e for e in events if e["type"] == "message.done")["sources"][0]["target"]["range"] == "A1"
 
 
 def test_path_traversal_name_is_sanitized():
@@ -197,3 +386,28 @@ def test_edit_cells_directly():
         bad = c.put(f"/api/files/{f['id']}/cells", json={"sheet": "Doanh thu", "cells": [{"ref": "B6", "value": "=SUMM(B2)"}]})
         assert bad.status_code == 422 and "Công thức" in bad.json()["detail"]
         assert c.post(f"/api/files/{f['id']}/undo").json()["current_version"] == 1  # sửa tay cũng hoàn tác được
+def test_word_join_previous_preserves_runs_and_respects_table_boundaries():
+    from io import BytesIO
+
+    import pytest
+    from docx import Document
+
+    from app.tools.registry import ToolError
+    from app.workspaces.manual import Edit, edit_word
+
+    document = Document()
+    document.add_paragraph("Above").runs[0].bold = True
+    document.add_paragraph("Below").runs[0].italic = True
+    document.add_table(rows=1, cols=1)
+    document.add_paragraph("After table")
+    source = BytesIO()
+    document.save(source)
+    data = source.getvalue()
+
+    updated, _ = edit_word(data, Edit(op="docx.join_previous", paragraph=1, start=0, end=5, text="Updated"))
+    merged = Document(BytesIO(updated))
+    assert [p.text for p in merged.paragraphs] == ["AboveUpdated", "After table"]
+    assert merged.paragraphs[0].runs[0].bold
+    assert merged.paragraphs[0].runs[1].italic
+    with pytest.raises(ToolError):
+        edit_word(data, Edit(op="docx.join_previous", paragraph=2))

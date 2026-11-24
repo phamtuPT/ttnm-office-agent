@@ -479,6 +479,9 @@ def _suggest(doc, index: int, text: str) -> None:
     if not runs:
         raise ToolError(f"Đoạn {index} trống — dùng word_replace_paragraph thay vì đề xuất sửa")
     base = 9000 + index * 10
+    revision_ids = set(doc.element.xpath(".//w:ins/@w:id | .//w:del/@w:id"))
+    while str(base) in revision_ids or str(base + 1) in revision_ids:
+        base += 10
     deleted = _tracked("w:del", base)
     runs[0]._r.addprevious(deleted)
     for r in runs:
@@ -496,6 +499,43 @@ def _suggest(doc, index: int, text: str) -> None:
     new_r.append(t)
     inserted.append(new_r)
     deleted.addnext(inserted)
+
+
+def reviewable_suggestions(doc):
+    pairs = {}
+    duplicates = set()
+    for index, p in enumerate(doc.paragraphs):
+        for deleted in p._p.findall(qn("w:del")):
+            inserted = deleted.getnext()
+            if inserted is None or inserted.tag != qn("w:ins"):
+                continue
+            old_id = deleted.get(qn("w:id"), "")
+            if not old_id.isdecimal() or len(old_id) > 12:
+                continue
+            if (int(old_id) < 9000 or int(old_id) % 10
+                    or inserted.get(qn("w:id")) != str(int(old_id) + 1)):
+                continue
+            if any(node.get(qn("w:author")) != AUTHOR or not len(node)
+                   or any(child.tag != qn("w:r") for child in node)
+                   for node in (deleted, inserted)):
+                continue
+            if old_id in pairs:
+                duplicates.add(old_id)
+            before = "".join(t.text or "" for t in deleted.iter(qn("w:delText")))
+            after = "".join(t.text or "" for t in inserted.iter(qn("w:t")))
+            pairs[old_id] = ({"id": old_id, "paragraph": index, "before": before, "after": after},
+                             deleted, inserted)
+    return {key: pair for key, pair in pairs.items() if key not in duplicates}
+
+
+def resolve_suggestion(deleted, inserted, accept: bool) -> None:
+    kept = inserted if accept else deleted
+    for run in list(kept):
+        for item in run.iter(qn("w:delText")):
+            item.tag = qn("w:t")
+        kept.addprevious(run)
+    for node in (deleted, inserted):
+        node.getparent().remove(node)
 
 
 class CopyStyleArgs(BaseModel):

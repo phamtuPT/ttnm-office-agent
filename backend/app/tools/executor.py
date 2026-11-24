@@ -5,11 +5,12 @@ Thứ tự: tìm tool → kiểm tra tham số → tìm tệp, kiểm tra loại
 lỗi/timeout/huỷ: bỏ tệp tạm, bản làm việc không bị đụng tới.
 """
 import asyncio
+import io
 import inspect
-import shutil
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
+from openpyxl.utils.cell import range_boundaries
 from typing import Awaitable, Callable
 
 from pydantic import ValidationError
@@ -39,6 +40,7 @@ class ToolResult:
     data: dict
     changes: list[FileChange] = field(default_factory=list)
     images: list[tuple[bytes, str]] = field(default_factory=list)
+    sources: list[dict] = field(default_factory=list)
     unchanged: bool = False  # tool ghi chạy xong nhưng tệp không khác gì
 
     def for_model(self) -> dict:
@@ -57,12 +59,17 @@ class ToolResult:
 
 class ToolExecutor:
     def __init__(self, db: Session, session_id: str, confirm: ConfirmFn, selection: Selection | None = None,
-                 turn_id: str | None = None):
+                 turn_id: str | None = None, quick_version: int | None = None):
         self.db = db
         self.session_id = session_id
         self.confirm = confirm
         # Ô đơn chỉ là điểm neo cho prompt, không phải giới hạn → không áp các kiểm tra phạm vi
-        self.selection = None if selection is not None and selection.is_anchor else selection
+        self.selection = None if quick_version is None and selection is not None and selection.is_anchor else selection
+        self.quick_version = quick_version
+        self.allowed_tools = None if quick_version is None else (
+            {"word_inspect", "word_suggest_edit"} if selection and selection.paragraphs
+            else {"excel_inspect", "excel_read_range"}
+        )
         self.turn_id = turn_id
 
     def _files(self) -> list[File]:
@@ -73,14 +80,16 @@ class ToolExecutor:
     async def run(self, name: str, raw_args: dict) -> ToolResult:
         started = time.monotonic()
         result = await self._run(name, raw_args or {})
-        self.db.add(ToolCallLog(session_id=self.session_id, turn_id=self.turn_id, name=name[:64], args=raw_args or {},
-                                ok=result.ok, result=result.for_model(),
+        self.db.add(ToolCallLog(session_id=self.session_id, turn_id=self.turn_id, name=name[:64],
+                                args=raw_args or {}, ok=result.ok, result=result.for_model(),
                                 duration_ms=int((time.monotonic() - started) * 1000)))
         self.db.commit()
         return result
 
     async def _run(self, name: str, raw_args: dict) -> ToolResult:
         tool = REGISTRY.get(name)
+        if self.allowed_tools is not None and name not in self.allowed_tools:
+            return ToolResult(False, {"error": "Công cụ không dùng được với lệnh nhanh này"})
         if tool is None:
             return ToolResult(False, {"error": f"Không có tool '{name}'"})
         try:
@@ -110,17 +119,38 @@ class ToolExecutor:
                 return ToolResult(False, {"error": f"Tool {name} chỉ dùng cho tệp .{tool.kind}"})
             if tool.writes and self.selection and self.selection.file != f.name:
                 return ToolResult(False, {"error": f"Người dùng chỉ cho phép sửa tệp '{self.selection.file}'"})
+        if self.allowed_tools is not None and (
+            f is None or self.selection is None or self.selection.file != f.name or
+            (f.current_version != self.quick_version and store._current(f).turn_id != self.turn_id)
+        ):
+            return ToolResult(False, {"error": "Tệp hoặc vùng chọn đã đổi. Hãy chọn lại."})
+        if self.allowed_tools is not None and name == "excel_read_range":
+            try:
+                c1, r1, c2, r2 = range_boundaries(args.range)
+                sc1, sr1, sc2, sr2 = range_boundaries(self.selection.range)
+                inside = (args.sheet == self.selection.sheet and 1 <= sc1 <= c1 <= c2 <= sc2 <= 16384
+                          and 1 <= sr1 <= r1 <= r2 <= sr2 <= 1048576)
+            except (TypeError, ValueError):
+                inside = False
+            if not inside:
+                return ToolResult(False, {"error": "Chỉ đọc được dữ liệu trong vùng Excel đã chọn"})
 
         if tool.destructive and not await self.confirm(name, raw_args):
             return ToolResult(False, {"error": "Người dùng đã từ chối thao tác này"})
 
         tmp: Path | None = None
+        expected = None
         if tool.creates:
             tmp = store.scratch_path(self.session_id, tool.kind)
         elif tool.writes and f is not None:
             tmp = store.scratch_path(self.session_id, f.kind)
-            shutil.copy2(store.working_path(f), tmp)
+            original = store.working_path(f).read_bytes()
+            expected = store.revision(original)
+            tmp.write_bytes(original)
         path = tmp or (store.working_path(f) if f else None)
+        source_data = None
+        if f is not None and name in {"word_inspect", "excel_read_range"}:
+            source_data = store.working_path(f).read_bytes()
 
         sel = self.selection if (f and self.selection and self.selection.file == f.name) else None
         ctx = ToolCtx(path=path, selection=sel,
@@ -128,6 +158,8 @@ class ToolExecutor:
                       assets_dir=store.assets_dir(self.session_id), session_id=self.session_id,
                       turn_id=self.turn_id, db=self.db if tool.inline else None)
         try:
+            if source_data is not None:
+                ctx.path = io.BytesIO(source_data)
             data = await self._call(tool, args, ctx)
         except ToolError as e:
             return self._fail(tmp, str(e))
@@ -141,6 +173,18 @@ class ToolExecutor:
 
         images = data.pop("_images", [])
         changes = data.pop("_changes", [])
+        if self.allowed_tools is not None and name == "word_inspect":
+            data["paragraphs"] = [p for p in data["paragraphs"] if p["index"] in self.selection.paragraphs]
+        if self.allowed_tools is not None and name == "excel_inspect":
+            data["sheets"] = [{"name": s["name"]} for s in data["sheets"] if s["name"] == self.selection.sheet]
+        sources = []
+        if source_data is not None:
+            targets = ([{"kind": "docx", "paragraph": p["index"]} for p in data["paragraphs"]]
+                       if name == "word_inspect" else
+                       [{"kind": "xlsx", "sheet": data["sheet"], "range": data["range"]}])
+            metadata = {"file_id": f.id, "file_name": f.name, "version": f.current_version,
+                        "revision": store.revision(source_data)}
+            sources = [{**metadata, "target": target} for target in targets]
         if tool.creates and f is not None:  # ghi đè tệp khởi đầu còn trống
             version, d, summary = store.apply_change(self.db, f, tmp, name, self.turn_id)
             changes = [FileChange(f.id, f.name, version, summary, d)]
@@ -154,9 +198,12 @@ class ToolExecutor:
             if difflib_.is_empty(step_diff):
                 tmp.unlink(missing_ok=True)
                 return ToolResult(True, data, images=images, unchanged=True)
-            version, d, summary = store.apply_change(self.db, f, tmp, name, self.turn_id)
+            try:
+                version, d, summary = store.apply_change(self.db, f, tmp, name, self.turn_id, expected)
+            except store.RevisionConflict as exc:
+                return self._fail(tmp, str(exc))
             changes = [FileChange(f.id, f.name, version, summary, d)]
-        return ToolResult(True, data, changes=changes, images=images)
+        return ToolResult(True, data, changes=changes, images=images, sources=sources)
 
     async def _call(self, tool: Tool, args, ctx: ToolCtx) -> dict:
         if inspect.iscoroutinefunction(tool.handler):  # tool gọi dịch vụ ngoài (sandbox) — không chặn event loop

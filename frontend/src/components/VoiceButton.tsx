@@ -1,3 +1,4 @@
+import { useLocale } from "../locale";
 import { LoaderCircle, Mic, Square } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
@@ -5,15 +6,16 @@ import { api } from "../api";
 /**
  * Nhập yêu cầu bằng giọng nói. Bản chép lời đưa vào ô soạn để người dùng xem/sửa — KHÔNG tự gửi.
  * - Ưu tiên Web Speech API của trình duyệt (Chrome/Edge, tiếng Việt, hiện chữ ngay khi đang nói).
- * - Trình duyệt không hỗ trợ → ghi âm rồi gửi lên máy chủ nhận dạng (Gemini/OpenAI).
+ * - Nếu dịch vụ của trình duyệt lỗi, lần bấm tiếp theo thử ghi âm qua nhà cung cấp AI.
  */
 
-type State = "idle" | "listening" | "transcribing";
+type State = "idle" | "requesting" | "listening" | "transcribing";
 
 interface Props {
   sessionId: string;
   onFinal: (text: string) => void; // đoạn đã chốt → nối vào ô soạn
   onInterim: (text: string) => void; // đoạn đang nghe → hiển thị tạm
+  onStart?: () => void;
   onError: (msg: string) => void;
 }
 
@@ -29,18 +31,43 @@ const SPEECH_ERRORS: Record<string, string> = {
 };
 
 export function VoiceButton(p: Props) {
+  const { locale, t: tr } = useLocale();
   const [state, setState] = useState<State>("idle");
   const recog = useRef<any>(null);
   const recorder = useRef<MediaRecorder | null>(null);
+  const useRecording = useRef(false);
+  const mounted = useRef(false);
 
-  useEffect(() => () => recog.current?.abort(), []);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      const recognition = recog.current;
+      recog.current = null;
+      recognition?.abort();
+      const capture = recorder.current;
+      recorder.current = null;
+      capture?.stream.getTracks().forEach((track) => track.stop());
+    };
+  }, []);
+
+  const speechError = (error: string) => {
+    if (["network", "service-not-allowed", "language-not-supported"].includes(error) &&
+      typeof navigator.mediaDevices?.getUserMedia === "function" && typeof MediaRecorder !== "undefined") {
+      useRecording.current = true;
+      p.onError(tr("Nhận dạng giọng nói của trình duyệt gặp lỗi. Bấm lại vào micro để thử ghi âm qua nhà cung cấp AI."));
+    } else if (error !== "aborted") {
+      p.onError(SPEECH_ERRORS[error] ? tr(SPEECH_ERRORS[error]) : tr("Lỗi nhận dạng giọng nói: {0}", error));
+    }
+  };
 
   const startSpeechApi = () => {
     const r = new SpeechRecognitionImpl();
-    r.lang = "vi-VN";
+    r.lang = locale === "vi" ? "vi-VN" : "en-US";
     r.interimResults = true;
     r.continuous = true;
     r.onresult = (e: any) => {
+      if (recog.current !== r) return;
       let interim = "";
       for (let i = e.resultIndex; i < e.results.length; i++) {
         const res = e.results[i];
@@ -50,44 +77,78 @@ export function VoiceButton(p: Props) {
       p.onInterim(interim);
     };
     r.onerror = (e: any) => {
-      if (e.error !== "aborted") p.onError(SPEECH_ERRORS[e.error] ?? `Lỗi nhận dạng giọng nói: ${e.error}`);
+      if (recog.current !== r) return;
+      r.onend();
+      speechError(e.error);
     };
     r.onend = () => {
+      if (recog.current !== r) return;
+      recog.current = null;
       p.onInterim("");
       setState("idle");
     };
-    r.start();
     recog.current = r;
     setState("listening");
+    try {
+      r.start();
+    } catch (error) {
+      r.onend();
+      speechError(error instanceof DOMException && error.name === "NotAllowedError" ? "not-allowed" : "service-not-allowed");
+    }
   };
 
   const startRecorder = async () => {
+    setState("requesting");
     let stream: MediaStream;
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     } catch {
-      p.onError("Không truy cập được micro. Hãy cấp quyền micro cho trang, hoặc gõ yêu cầu.");
+      if (!mounted.current) return;
+      p.onError(tr("Không truy cập được micro. Hãy cấp quyền micro cho trang, hoặc gõ yêu cầu."));
+      setState("idle");
       return;
     }
+    const release = () => stream.getTracks().forEach((track) => track.stop());
+    if (!mounted.current) { release(); return; }
     const chunks: Blob[] = [];
-    const r = new MediaRecorder(stream);
+    let r: MediaRecorder;
+    try {
+      r = new MediaRecorder(stream);
+    } catch {
+      release();
+      setState("idle");
+      p.onError(tr("Không thể bắt đầu ghi âm trên trình duyệt này."));
+      return;
+    }
     r.ondataavailable = (e) => chunks.push(e.data);
     r.onstop = async () => {
-      stream.getTracks().forEach((t) => t.stop());
+      release();
+      if (recorder.current !== r) return;
       setState("transcribing");
       try {
         const { text } = await api.transcribe(p.sessionId, new Blob(chunks, { type: r.mimeType }));
+        if (recorder.current !== r) return;
         if (text) p.onFinal(text);
-        else p.onError("Không nhận dạng được nội dung. Hãy thử lại hoặc gõ yêu cầu.");
+        else p.onError(tr("Không nhận dạng được nội dung. Hãy thử lại hoặc gõ yêu cầu."));
       } catch (e) {
-        p.onError(`Không nhận dạng được giọng nói: ${(e as Error).message}`);
+        if (recorder.current === r) p.onError(tr("Không nhận dạng được giọng nói: {0}", (e as Error).message));
       } finally {
-        setState("idle");
+        if (recorder.current === r) {
+          recorder.current = null;
+          setState("idle");
+        }
       }
     };
-    r.start();
     recorder.current = r;
-    setState("listening");
+    try {
+      r.start();
+      setState("listening");
+    } catch {
+      recorder.current = null;
+      release();
+      setState("idle");
+      p.onError(tr("Không thể bắt đầu ghi âm trên trình duyệt này."));
+    }
   };
 
   const toggle = () => {
@@ -96,19 +157,23 @@ export function VoiceButton(p: Props) {
       if (recorder.current?.state === "recording") recorder.current.stop();
       return;
     }
-    if (SpeechRecognitionImpl) startSpeechApi();
-    else startRecorder();
+    if (state !== "idle") return;
+    p.onStart?.();
+    if (SpeechRecognitionImpl && !useRecording.current) startSpeechApi();
+    else void startRecorder();
   };
 
-  const icon = { idle: <Mic size={18} aria-hidden />, listening: <Square size={16} aria-hidden />, transcribing: <LoaderCircle size={18} className="spin" aria-hidden /> }[state];
-  const title = { idle: "Nói yêu cầu (bấm lần nữa để dừng)", listening: "Đang nghe — bấm để dừng", transcribing: "Đang nhận dạng…" }[state];
+  const icon = state === "idle" ? <Mic size={18} aria-hidden />
+    : state === "listening" ? <Square size={16} aria-hidden /> : <LoaderCircle size={18} className="spin" aria-hidden />;
+  const title = { idle: tr("Nói yêu cầu (bấm lần nữa để dừng)"), requesting: tr("Đang mở micro…"),
+    listening: tr("Đang nghe — bấm để dừng"), transcribing: tr("Đang nhận dạng…") }[state];
   return (
     <button
       className={`btn icon ${state === "listening" ? "danger pulse" : "ghost"}`}
       title={title}
       aria-label={title}
       aria-pressed={state === "listening"}
-      disabled={state === "transcribing"}
+      disabled={state === "requesting" || state === "transcribing"}
       onClick={toggle}
     >
       {icon}

@@ -48,9 +48,43 @@ PPTX_GUIDE = "\n" + (Path(__file__).resolve().parent.parent / "resources" / "des
 _PPTX_HINT = re.compile(r"slide|pptx|powerpoint|trình chiếu|thuyết trình|bài trình bày", re.I)
 
 
-def system_prompt(user_text: str, files: list[dict], active_file: str | None) -> str:
+REPLY_STYLE = {
+    "tone": {
+        "professional": "Dùng giọng điệu chuyên nghiệp, lịch sự.",
+        "casual": "Dùng giọng điệu tự nhiên, thoải mái.",
+        "direct": "Đi thẳng vào trọng tâm, tránh vòng vo.",
+    },
+    "friendliness": {
+        "more": "Dùng cách diễn đạt ấm áp, gần gũi hơn.",
+        "less": "Giữ cách diễn đạt trung tính, tiết chế xã giao.",
+    },
+    "enthusiasm": {
+        "more": "Thể hiện sự hào hứng khi phù hợp với ngữ cảnh.",
+        "less": "Giữ giọng điệu điềm tĩnh, hạn chế cảm thán.",
+    },
+    "emoji": {
+        "more": "Dùng emoji khi phù hợp với ngữ cảnh.",
+        "less": "Hạn chế dùng emoji trừ khi người dùng yêu cầu.",
+    },
+}
+
+
+def system_prompt(user_text: str, files: list[dict], active_file: str | None, skill: str | None = None,
+                  reply_preferences: object = None) -> str:
     wants_pptx = bool(_PPTX_HINT.search(user_text)) or (active_file or "").lower().endswith(".pptx")
-    return BASE_PROMPT + (PPTX_GUIDE if wants_pptx else "")
+    prompt = BASE_PROMPT + (PPTX_GUIDE if wants_pptx else "")
+    if skill:
+        prompt += "\nQuy trình cho lượt này, áp dụng trong giới hạn công cụ và vùng chọn hiện hành:\n" + skill
+    if isinstance(reply_preferences, dict):
+        style = []
+        for field, choices in REPLY_STYLE.items():
+            value = reply_preferences.get(field)
+            if isinstance(value, str) and value in choices:
+                style.append(choices[value])
+        if style:
+            prompt += ("\nSở thích trình bày câu trả lời trong hội thoại. Ưu tiên yêu cầu cụ thể của người dùng. "
+                       "Giữ độc lập với nội dung ghi vào tệp. " + " ".join(style))
+    return prompt
 
 
 def context_block(files: list[dict], selection: dict | None, active_file: str | None, assets: list[str],

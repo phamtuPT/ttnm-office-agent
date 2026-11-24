@@ -5,7 +5,7 @@ import type { BarProps } from "../components/TopBar";
 import { AuthPage } from "../pages/AuthPage";
 import { SusPage } from "../pages/SusPage";
 
-const bar: BarProps = { theme: "light", onToggleTheme: () => {}, settings: null, onOpenSettings: () => {} };
+const bar: BarProps = { settings: null, onOpenSettings: () => {} };
 
 afterEach(() => {
   cleanup();

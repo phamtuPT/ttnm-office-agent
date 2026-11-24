@@ -5,6 +5,8 @@ from .registry import ToolCtx, ToolError
 
 
 def session_file(ctx: ToolCtx, name: str, kind: str) -> Path:
+    if ctx.workspace_source:
+        return ctx.workspace_source(name, kind)
     from ..db import File, SessionLocal  # import muộn: db → tools → db
     from ..versioning import store
 

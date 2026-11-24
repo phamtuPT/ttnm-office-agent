@@ -1,4 +1,4 @@
-# docker compose up --build                     → http://localhost:3000
+# docker compose up --build                     → http://127.0.0.1:3001
 # docker compose up -d db                        → chỉ PostgreSQL, để chạy backend bằng tay trên máy
 # docker compose --profile ollama up --build    → thêm Ollama chạy trên máy (đặt OLLAMA_BASE_URL=http://ollama:11434/v1)
 services:
@@ -25,7 +25,7 @@ services:
     volumes:
       - pgdata:/var/lib/postgresql/data
     ports:
-      - "127.0.0.1:5432:5432" # chỉ trên máy này: để chạy backend bằng tay / xem dữ liệu
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432" # chỉ trên máy này: để chạy backend bằng tay / xem dữ liệu
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U office -d office_agent"]
       interval: 5s
@@ -36,7 +36,7 @@ services:
   frontend:
     build: ./frontend
     ports:
-      - "127.0.0.1:3000:80" # chỉ mở trên máy này, không lộ ra mạng LAN
+      - "127.0.0.1:3001:80" # cổng 3000 dành cho workspace cục bộ trên Windows
     depends_on:
       - backend
     restart: unless-stopped

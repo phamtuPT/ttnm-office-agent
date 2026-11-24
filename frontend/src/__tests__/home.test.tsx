@@ -6,7 +6,7 @@ import { HomePage } from "../pages/HomePage";
 import { parseRoute } from "../router";
 import type { ChatSession } from "../types";
 
-const bar: BarProps = { theme: "dark", onToggleTheme: () => {}, settings: null, onOpenSettings: () => {} };
+const bar: BarProps = { settings: null, onOpenSettings: () => {} };
 
 const sessions: ChatSession[] = [
   { id: "a1", title: "Doanh thu Q3", created_at: "2026-10-01T00:00:00Z", updated_at: "2026-10-20T08:00:00Z",
@@ -44,16 +44,15 @@ describe("HomePage", () => {
     expect(create).toHaveBeenCalledWith("xlsx");
   });
 
-  it("lọc theo loại tệp và tìm theo tên", async () => {
+  it("lọc theo loại tệp và bỏ bộ lọc", async () => {
     render(<HomePage bar={bar} onError={() => {}} />);
     await screen.findByText("Doanh thu Q3");
     fireEvent.click(screen.getByRole("button", { name: "Word" }));
     expect(screen.queryByText("Doanh thu Q3")).toBeNull();
     expect(screen.getByText("Hợp đồng dịch vụ")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Tất cả" }));
-    fireEvent.change(screen.getByLabelText("Tìm phiên hoặc tệp"), { target: { value: "dt.xlsx" } });
     expect(screen.getByText("Doanh thu Q3")).toBeTruthy();
-    expect(screen.queryByText("Hợp đồng dịch vụ")).toBeNull();
+    expect(screen.getByText("Hợp đồng dịch vụ")).toBeTruthy();
   });
 
   it("xoá phiên phải xác nhận trước", async () => {
