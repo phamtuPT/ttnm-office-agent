@@ -28,3 +28,4 @@
 | 22 | Tuần 5 | `test/thai-22-e2e-playwright` | `playwright.config.ts`, `app.spec.ts` | Cấu hình chạy tự động backend giả lập + Vite để kiểm thử toàn trình giao việc, sửa lưới Excel, quản lý phiên và Markdown. |
 | 23 | Tuần 5 | `docs/thai-23-nielsen-and-cw` | `NIELSEN_EVALUATION.md`, `COGNITIVE_WALKTHROUGH.md`, `USABILITY_TEST_PLAN.md` | Lập báo cáo rà soát 10 nguyên tắc Nielsen, phân tích Cognitive Walkthrough 3 tác vụ trọng tâm và quy trình đo SUS. |
 | 24 | Tuần 6 | `feat/thai-24-usability-refinements` | `ChatPanel.tsx`, `styles.css`, `chat.test.tsx`, `ACCESSIBILITY_AUDIT.md` | Phân biệt trạng thái Đang lập kế hoạch… trước bước công cụ, nâng tương phản chữ phụ chế độ sáng và bổ sung kiểm thử. |
+| 25 | Tuần 6 | `docs/thai-25-usability-handoff` | `VALIDATION.md`, `HANDOFF.md`, `README.md` | Ghi nhận kết quả kiểm chứng tự động frontend, tổng hợp hồ sơ bàn giao 25 nhánh/PR của Thái và cập nhật README. |

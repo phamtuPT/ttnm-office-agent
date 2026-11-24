@@ -155,3 +155,6 @@ Apache 2.0 — xem [LICENSE](LICENSE).
 Hướng dẫn chạy công cụ Office và xuất tệp mẫu nằm trong [OFFICE_TOOLS.md](docs/thuc/OFFICE_TOOLS.md).
 Xem [bàn giao](docs/thuc/HANDOFF.md), [kết quả kiểm thử tại repo này](docs/thuc/VALIDATION.md) và [nguồn mã nhập](docs/SOURCE.md).
 
+# Phần việc của Thái
+
+Hồ sơ kiến trúc thông tin, wireframe, lập luận thiết kế, đánh giá Nielsen/Cognitive Walkthrough và rà soát khả năng tiếp cận nằm trong [HANDOFF.md](docs/thai/HANDOFF.md), [VALIDATION.md](docs/thai/VALIDATION.md) và [TRACEABILITY.md](docs/thai/TRACEABILITY.md).
