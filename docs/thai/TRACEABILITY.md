@@ -14,3 +14,4 @@
 | 08 | Tuần 3 | `feat/thai-08-icons-markdown-math` | `icons.tsx`, `Markdown.tsx`, `MathText.tsx` | Xây dựng hình thu nhỏ SVG cho từng loại tệp Office, trình hiển thị Markdown an toàn và công thức toán KaTeX. |
 | 09 | Tuần 3 | `feat/thai-09-topbar-and-home` | `TopBar.tsx`, `HomePage.tsx` | Hiện thực thanh cửa sổ dùng chung và màn hình Trang chủ với 4 ô tạo phiên mới, tìm kiếm, lọc và xoá phiên. |
 | 10 | Tuần 3 | `feat/thai-10-auth-and-app-shell` | `AuthPage.tsx`, `App.tsx`, `main.tsx` | Kết nối định tuyến màn hình, trạng thái đăng nhập tuỳ chọn, hộp thoại cài đặt và thông báo lỗi toàn cục. |
+| 11 | Tuần 3 | `feat/thai-11-filelist-and-formulas` | `FileList.tsx`, `formulas.ts`, `fast-formula-parser.d.ts` | Thêm thanh chọn tệp trong phiên và bộ tính giá trị công thức bảng tính phục vụ xem trước tức thì. |
