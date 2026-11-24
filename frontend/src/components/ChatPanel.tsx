@@ -108,7 +108,16 @@ export function ChatPanel(p: Props) {
         {toBlocks(p.items).map((b, i) =>
           b.kind === "tools" ? <ToolLog key={i} items={b.items} /> : <ChatRow key={i} item={b} onOpenFile={p.onOpenFile} />,
         )}
-        {p.busy && !p.items.some((x) => x.kind === "text" && x.streaming) && <div className="notice">Đang xử lý…</div>}
+        {p.busy && !p.items.some((x) => x.kind === "text" && x.streaming) && (
+          <div className="notice status-line" role="status">
+            <LoaderCircle size={14} className="spin" aria-hidden />
+            <span>
+              {p.items.length === 0 || (p.items[p.items.length - 1].kind === "text" && p.items[p.items.length - 1].role === "user")
+                ? "Đang lập kế hoạch…"
+                : "Đang xử lý…"}
+            </span>
+          </div>
+        )}
         <div ref={endRef} />
       </div>
 

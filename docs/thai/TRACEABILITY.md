@@ -27,3 +27,4 @@
 | 21 | Tuần 5 | `test/thai-21-unit-chat-grid-voice` | `chat.test.tsx`, `grid.test.tsx`, `voice-chart-theme.test.tsx` | Kiểm thử gom khối công cụ, phân biệt vùng chọn, điều hướng/sửa ô bằng bàn phím, luồng lỗi micro và đọc vùng biểu đồ SVG. |
 | 22 | Tuần 5 | `test/thai-22-e2e-playwright` | `playwright.config.ts`, `app.spec.ts` | Cấu hình chạy tự động backend giả lập + Vite để kiểm thử toàn trình giao việc, sửa lưới Excel, quản lý phiên và Markdown. |
 | 23 | Tuần 5 | `docs/thai-23-nielsen-and-cw` | `NIELSEN_EVALUATION.md`, `COGNITIVE_WALKTHROUGH.md`, `USABILITY_TEST_PLAN.md` | Lập báo cáo rà soát 10 nguyên tắc Nielsen, phân tích Cognitive Walkthrough 3 tác vụ trọng tâm và quy trình đo SUS. |
+| 24 | Tuần 6 | `feat/thai-24-usability-refinements` | `ChatPanel.tsx`, `styles.css`, `chat.test.tsx`, `ACCESSIBILITY_AUDIT.md` | Phân biệt trạng thái Đang lập kế hoạch… trước bước công cụ, nâng tương phản chữ phụ chế độ sáng và bổ sung kiểm thử. |

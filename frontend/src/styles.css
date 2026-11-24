@@ -14,7 +14,7 @@
   --row-hover: #eef3fe;
   --ink: #111214;
   --ink-2: #3b3f46;
-  --muted: #6f747d;
+  --muted: #5f646d;
   --muted-2: #b3b7be;
   --line: #e5e6e9;
   --tab: #eceef1;
@@ -257,6 +257,7 @@ button, select, textarea, input { font: inherit; color: inherit; }
 .cursor::after { content: ""; display: inline-block; width: 7px; height: 14px; margin-left: 2px; vertical-align: -2px; border-radius: 2px; background: var(--blue); animation: blink 1s steps(1) infinite; }
 @keyframes blink { 50% { opacity: 0; } }
 .notice { font-size: 13px; color: var(--muted); }
+.notice.status-line { display: inline-flex; align-items: center; gap: 6px; }
 
 /* Markdown trong trả lời của trợ lý */
 .msg.model.md { white-space: normal; }
