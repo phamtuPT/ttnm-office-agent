@@ -17,3 +17,4 @@
 | 11 | Tuần 3 | `feat/thai-11-filelist-and-formulas` | `FileList.tsx`, `formulas.ts`, `fast-formula-parser.d.ts` | Thêm thanh chọn tệp trong phiên và bộ tính giá trị công thức bảng tính phục vụ xem trước tức thì. |
 | 12 | Tuần 3 | `feat/thai-12-chart-preview` | `ChartView.tsx` | Đọc vùng dữ liệu workbook và dựng biểu đồ cột/đường/tròn bằng SVG đồng bộ bảng màu với tệp xuất. |
 | 13 | Tuần 3 | `feat/thai-13-document-preview-pane` | `PreviewPane.tsx` | Hiện thực lưới Excel chuẩn ARIA có thanh công thức và sửa ô trực tiếp, xem trước dàn ý/bản in Word và slide PowerPoint. |
+| 14 | Tuần 4 | `feat/thai-14-api-and-websocket` | `api.ts`, `useChatSocket.ts` | Kết nối các điểm cuối quản lý phiên, tệp, phiên bản, cài đặt và kênh WebSocket nhận tiến trình agent. |
