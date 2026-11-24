@@ -5,3 +5,4 @@
 | Phần | Tuần | Nhánh | Tệp chính | Nội dung |
 |---|---|---|---|---|
 | 01 | Tuần 1 | `docs/thai-01-competitive-ui-study` | `TASKS.md`, `COMPETITIVE_UI.md` | Đối chiếu phân công 6 tuần của Hoàng Văn Thái và khảo sát bố cục giao diện các công cụ Office kết hợp AI. |
+| 02 | Tuần 1 | `docs/thai-02-ia-and-user-flows` | `IA_AND_FLOWS.md` | Thiết lập cấu trúc định tuyến màn hình và 4 luồng tương tác chính (tạo phiên, chọn vùng sửa, giọng nói/ảnh, hoàn tác). |
