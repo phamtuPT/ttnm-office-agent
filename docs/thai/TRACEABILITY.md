@@ -11,3 +11,4 @@
 | 05 | Tuần 3 | `feat/thai-05-frontend-scaffold` | `package.json`, `package-lock.json`, `tsconfig.json`, `vite.config.ts` (+4 tệp) | Thiết lập cấu hình gói frontend React 18 + TypeScript + Vite cùng Dockerfile và Nginx phục vụ đóng gói. |
 | 06 | Tuần 3 | `feat/thai-06-styles-and-theme` | `styles.css`, `theme.ts` | Hiện thực bảng token màu sáng/tối, kiểu khung cửa sổ có dải tab liền khối, bố cục đáp ứng và quản lý theme. |
 | 07 | Tuần 3 | `feat/thai-07-routing-tabs-types` | `types.ts`, `router.ts`, `openTabs.ts` | Khai báo kiểu dữ liệu phiên/tệp/công cụ, bộ định tuyến hash và lưu trữ dải tab phiên đang mở. |
+| 08 | Tuần 3 | `feat/thai-08-icons-markdown-math` | `icons.tsx`, `Markdown.tsx`, `MathText.tsx` | Xây dựng hình thu nhỏ SVG cho từng loại tệp Office, trình hiển thị Markdown an toàn và công thức toán KaTeX. |
