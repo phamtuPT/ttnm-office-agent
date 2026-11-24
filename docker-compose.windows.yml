@@ -1,0 +1,8 @@
+services:
+  backend:
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-proxy-headers"]
+    environment:
+      LOCAL_WORKSPACE_ENABLED: "true"
+      LOCAL_WORKSPACE_ORIGIN: http://127.0.0.1:3001
+      WORKSPACE_BRIDGE_PORT: ${WORKSPACE_BRIDGE_PORT:-18642}
+      WORKSPACE_BRIDGE_KEY: ${WORKSPACE_BRIDGE_KEY:?Run Start-Workspace.ps1 on Windows}

@@ -2,6 +2,7 @@ import asyncio
 import hashlib
 import json
 import os
+import socket
 from contextlib import contextmanager
 from pathlib import Path
 from threading import Lock, RLock
@@ -12,7 +13,7 @@ from openpyxl.utils.cell import range_boundaries
 
 from ..config import get_settings
 from ..db import SessionLocal, ToolCallLog, Turn, Workspace
-from . import windows_fs
+from . import bridge, windows_fs
 
 RIGHTS = ("read", "edit", "delete", "create")
 OFFICE = {"xlsx", "docx", "pptx"}
@@ -32,8 +33,15 @@ def local(connection):
     origin = connection.headers.get("origin")
     site = connection.headers.get("sec-fetch-site")
     ui = urlsplit(cfg.local_workspace_origin)
-    return (os.name == "nt" and cfg.local_workspace_enabled and ui.hostname in {"127.0.0.1", "localhost"}
-            and connection.client is not None and connection.client.host in {"127.0.0.1", "::1"}
+    peers = {"127.0.0.1", "::1"}
+    companion = bridge.enabled()
+    if companion:
+        try:
+            peers = {socket.gethostbyname("frontend")}
+        except OSError:
+            return False
+    return ((os.name == "nt" or companion) and cfg.local_workspace_enabled and ui.hostname in {"127.0.0.1", "localhost"}
+            and connection.client is not None and connection.client.host in peers
             and connection.headers.get("host") == ui.netloc
             and (origin == cfg.local_workspace_origin or (origin is None and site == "same-origin"
                  and connection.scope.get("method") == "GET")))

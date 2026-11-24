@@ -75,6 +75,21 @@ npm run dev                     # http://localhost:5173
 
 Backend chạy cổng khác: `BACKEND_URL=http://localhost:8010 npm run dev`.
 
+### Workspace trên Docker Desktop cho Windows
+
+Trên máy Windows đang đăng nhập, chuẩn bị `.env` theo hướng dẫn Docker bên trên.
+Từ thư mục repo, chạy `.\Start-Workspace.ps1` bằng PowerShell với Docker Desktop đang chạy
+và Python có Tkinter. Có thể chỉ định trình thông dịch bằng `-Python <đường-dẫn-python.exe>`.
+Giữ cửa sổ PowerShell mở và truy cập `http://127.0.0.1:3001`.
+
+Backend, bộ xử lý Office và cơ sở dữ liệu chạy trong Docker. Chương trình Windows mở
+hộp thoại chọn thư mục NTFS và thao tác tệp trong thư mục đã chọn. **Create a new workspace**
+mở hộp thoại Windows; **Choose a workspace** liệt kê các workspace đã lưu. Trang quyền của
+agent cho phép chỉnh quyền đọc, sửa, tạo và xóa. Docker Desktop cần kết nối được từ
+container tới cổng loopback do script chọn trên máy chủ qua `host.docker.internal`.
+Chạy lại script sau khi khởi động lại máy. Các thư mục đã duyệt được ghi trong
+`%LOCALAPPDATA%\OfficeAgentWorkspace`. Chạy Compose thông thường vẫn dùng chế độ tải tệp.
+
 ### Workspace cục bộ trên Windows
 
 Chạy backend trong phiên Windows đang đăng nhập, với Python có Tkinter và ổ NTFS cục bộ. Từ thư mục `backend` chạy:

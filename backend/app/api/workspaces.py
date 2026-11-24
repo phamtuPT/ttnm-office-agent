@@ -16,7 +16,7 @@ from ..db import Workspace
 from ..preview import render, thumbnail
 from ..tools.registry import REGISTRY, ToolCtx, ToolError
 from ..tools.word import document_equations, resolve_suggestion, reviewable_suggestions
-from ..workspaces import manual, service, windows_fs
+from ..workspaces import bridge, manual, service, windows_fs
 from .deps import get_db
 
 router = APIRouter(prefix="/api/workspaces", tags=["workspaces"])
@@ -93,10 +93,16 @@ def connect(body: Connect, request: Request, db=Depends(get_db), user=Depends(cu
     if not service.PICKER.acquire(blocking=False):
         raise HTTPException(409, "Đang mở hộp thoại chọn thư mục")
     try:
-        path = windows_fs.pick()
-        if not path:
+        if bridge.enabled():
+            descriptor = bridge.request("pick")
+            root = bridge.RemoteRoot(descriptor) if descriptor else None
+        else:
+            path = windows_fs.pick()
+            root = windows_fs.connect(path) if path else None
+        if root is None:
             return Response(status_code=204)
-        root = windows_fs.connect(path)
+    except ConnectionError as error:
+        raise HTTPException(503, str(error)) from error
     except Exception:
         raise HTTPException(409, "Không mở được thư mục cục bộ trên ổ NTFS") from None
     finally:
@@ -128,7 +134,11 @@ def reconnect(workspace_id: str, request: Request, db=Depends(get_db), user=Depe
         if workspace.id in service.ROOTS:
             return output(workspace)
         try:
-            root = (windows_fs.connect(workspace.root_path) if workspace.root_path
+            if bridge.enabled():
+                op = "connect" if workspace.root_path else "connect_id"
+                root = bridge.RemoteRoot(bridge.request(op, [workspace.root_path or workspace.root_id]))
+            else:
+                root = (windows_fs.connect(workspace.root_path) if workspace.root_path
                     else windows_fs.connect_by_identity(workspace.root_id))
         except OSError:
             raise HTTPException(409, "Không truy cập được thư mục đã lưu. Nếu đã di chuyển thư mục, hãy mở vị trí mới bằng dấu +.") from None
