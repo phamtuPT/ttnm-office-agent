@@ -18,3 +18,4 @@
 | 12 | Tuần 3 | `feat/thai-12-chart-preview` | `ChartView.tsx` | Đọc vùng dữ liệu workbook và dựng biểu đồ cột/đường/tròn bằng SVG đồng bộ bảng màu với tệp xuất. |
 | 13 | Tuần 3 | `feat/thai-13-document-preview-pane` | `PreviewPane.tsx` | Hiện thực lưới Excel chuẩn ARIA có thanh công thức và sửa ô trực tiếp, xem trước dàn ý/bản in Word và slide PowerPoint. |
 | 14 | Tuần 4 | `feat/thai-14-api-and-websocket` | `api.ts`, `useChatSocket.ts` | Kết nối các điểm cuối quản lý phiên, tệp, phiên bản, cài đặt và kênh WebSocket nhận tiến trình agent. |
+| 15 | Tuần 4 | `feat/thai-15-voice-input` | `VoiceButton.tsx` | Tích hợp Web Speech API (vi-VN) kèm đường dự phòng ghi âm gửi máy chủ, không tự gửi và báo lỗi micro rõ ràng. |
