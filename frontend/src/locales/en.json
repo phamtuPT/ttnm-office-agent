@@ -172,6 +172,7 @@
   "Hội thoại": "Chat",
   "Bạn cần làm gì với tệp?": "What would you like to do with your file?",
   "Gõ, nói hoặc dán ảnh. Trợ lý nêu kế hoạch, làm trực tiếp trên tệp đang mở và báo lại chỗ đã sửa. Muốn sửa đúng một vùng thì chọn vùng đó trên khung xem trước trước khi gửi.": "Type, speak, or paste an image. The agent outlines the work and reports what changed. Select an area in the preview before sending to limit edits to that area.",
+  "Đang lập kế hoạch…": "Planning…",
   "Đang xử lý…": "Working…",
   "Không nói tệp nào thì trợ lý làm trên tệp đang mở": "The agent uses the open file unless you specify another one",
   "Tệp đang mở:": "Open file:",

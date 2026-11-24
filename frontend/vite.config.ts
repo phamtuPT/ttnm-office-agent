@@ -8,8 +8,8 @@ export default defineConfig({
   plugins: [react()],
   server: {
     proxy: {
-      "/api": backend,
-      "/ws": { target: backend.replace(/^http/, "ws"), ws: true },
+      "/api": { target: backend, changeOrigin: false },
+      "/ws": { target: backend.replace(/^http/, "ws"), ws: true, changeOrigin: false },
     },
   },
 });

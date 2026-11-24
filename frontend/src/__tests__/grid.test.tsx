@@ -1,9 +1,10 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as XLSX from "xlsx";
 import { api } from "../api";
 import { PreviewPane } from "../components/PreviewPane";
-import type { OfficeFile } from "../types";
+import type { OfficeFile, PreviewLocation, Selection } from "../types";
 
 function workbookBytes(): ArrayBuffer {
   const ws = XLSX.utils.aoa_to_sheet([["Tháng", "Doanh thu"], [1, 100], [2, 150]]);
@@ -33,6 +34,49 @@ afterEach(() => {
 });
 
 describe("lưới Excel dùng bàn phím", () => {
+  it("chỉ đánh dấu viền ngoài của vùng đã chọn sau khi thả chuột", async () => {
+    vi.spyOn(api, "outline").mockResolvedValue({ sheets: [] });
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(workbookBytes()));
+    function Workbook() {
+      const [selection, setSelection] = useState<Selection | null>(null);
+      return <PreviewPane file={file} reloadKey={0} diff={undefined} selection={selection} onSelect={setSelection}
+        onUndo={() => {}} onRedo={() => {}} onHistory={() => {}} />;
+    }
+    render(<Workbook />);
+    const grid = await screen.findByRole("grid");
+    const cell = (ref: string) => document.getElementById(`xl-${ref}`)!;
+    const edges = (ref: string) => cell(ref).getAttribute("data-selection-edge");
+    fireEvent.mouseDown(cell("D5"));
+    fireEvent.mouseEnter(cell("B2"));
+    expect(edges("B2")).toBeNull();
+    fireEvent.mouseUp(grid);
+    expect(edges("B2")).toBe("top left");
+    expect(edges("D5")).toBe("bottom right");
+    expect(edges("C3")).toBeNull();
+    fireEvent.keyDown(grid, { key: "Escape" });
+    expect(edges("B2")).toBeNull();
+  });
+
+  it("mở đúng sheet và cửa sổ của ô nguồn nằm xa mà không đổi vùng gửi chat", async () => {
+    const wb = XLSX.read(workbookBytes());
+    const targetSheet = XLSX.utils.aoa_to_sheet([]);
+    XLSX.utils.sheet_add_aoa(targetSheet, [["Dữ liệu từ xa"]], { origin: "AX450" });
+    XLSX.utils.book_append_sheet(wb, targetSheet, "Xa");
+    const target = { kind: "xlsx", sheet: "Xa", range: "AX450:AZ452" } as const;
+    const location: PreviewLocation = { ...target, buffer: XLSX.write(wb, { type: "array", bookType: "xlsx" }),
+      source: { id: "S1", file_id: file.id, file_name: file.name, revision: "abc", version: 1, target } };
+    vi.spyOn(api, "outline").mockResolvedValue({ sheets: [] });
+    const onSelect = vi.fn();
+    render(<PreviewPane file={file} reloadKey={0} diff={undefined} location={location}
+      selection={{ file: file.name, sheet: "Doanh thu", range: "A1" }} onSelect={onSelect}
+      onUndo={() => {}} onRedo={() => {}} onHistory={() => {}} />);
+    const cell = await screen.findByRole("gridcell", { name: "Dữ liệu từ xa" });
+    expect(cell.id).toBe("xl-AX450");
+    expect(cell.classList.contains("source-target")).toBe(true);
+    expect(document.getElementById("xl-AZ452")?.classList.contains("source-target")).toBe(true);
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+
   it("di chuyển bằng mũi tên, gõ để sửa, Enter lưu và xuống dòng", async () => {
     const { editCells, onEdited } = setup();
     const grid = await screen.findByRole("grid");

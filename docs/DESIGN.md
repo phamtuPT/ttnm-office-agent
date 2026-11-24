@@ -8,8 +8,7 @@ Mã nguồn: `frontend/src/styles.css`.
 
 ## Nguyên tắc
 
-- **Khung cửa sổ:** `.app` cách mép màn hình 12 px, bo 22 px, đổ bóng mềm; rộng hết màn hình (không giới hạn chiều
-  rộng). Nội dung trang chủ căn giữa, tối đa 1520 px.
+- **Khung cửa sổ:** `.app` phủ sát các cạnh vùng hiển thị của trình duyệt. Nội dung trang chủ căn giữa, tối đa 1520 px.
 - **Tab liền nội dung:** tab đang xem (`.wtab.on`) cao hơn, cùng màu với vùng `.surface` bên dưới và có góc lượn ngược
   hai bên, nên trông như "dính" vào nội dung. Tab phiên lưu trong trình duyệt (tối đa 6), có nút đóng.
 - **Thẻ không viền:** phân lớp bằng nền (`surface` xám nhạt → `card` trắng); viền 1 px chỉ dùng cho ô nhập và nút phụ.
