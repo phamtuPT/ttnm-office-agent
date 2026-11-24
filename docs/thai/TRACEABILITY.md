@@ -8,3 +8,4 @@
 | 02 | Tuần 1 | `docs/thai-02-ia-and-user-flows` | `IA_AND_FLOWS.md` | Thiết lập cấu trúc định tuyến màn hình và 4 luồng tương tác chính (tạo phiên, chọn vùng sửa, giọng nói/ảnh, hoàn tác). |
 | 03 | Tuần 2 | `docs/thai-03-wireframe-prototype-spec` | `WIREFRAME_FIGMA.md` | Mô tả khung dây Trang chủ, Không gian làm việc chia đôi và 4 trạng thái luồng micro/lỗi micro. |
 | 04 | Tuần 2 | `docs/thai-04-design-system` | `DESIGN.md`, `DESIGN_RATIONALE.md` | Tài liệu hoá hệ thống thiết kế giao diện cửa sổ ứng dụng, bảng màu sáng/tối, chữ Inter Tight và lập luận thiết kế. |
+| 05 | Tuần 3 | `feat/thai-05-frontend-scaffold` | `package.json`, `package-lock.json`, `tsconfig.json`, `vite.config.ts` (+4 tệp) | Thiết lập cấu hình gói frontend React 18 + TypeScript + Vite cùng Dockerfile và Nginx phục vụ đóng gói. |
