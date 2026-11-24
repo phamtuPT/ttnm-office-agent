@@ -21,3 +21,4 @@
 | 15 | Tuần 4 | `feat/thai-15-voice-input` | `VoiceButton.tsx` | Tích hợp Web Speech API (vi-VN) kèm đường dự phòng ghi âm gửi máy chủ, không tự gửi và báo lỗi micro rõ ràng. |
 | 16 | Tuần 4 | `feat/thai-16-chat-panel-and-confirm` | `ChatPanel.tsx`, `ConfirmDialog.tsx` | Hiển thị dòng kế hoạch, khối nhật ký công cụ, chip phân biệt ô neo/vùng khoá sửa, đính kèm ảnh, nút Dừng và xác nhận thao tác. |
 | 17 | Tuần 4 | `feat/thai-17-history-and-settings` | `HistoryDialog.tsx`, `SettingsDialog.tsx` | Cho phép xem chi tiết khác biệt từng thế hệ sao lưu để khôi phục và đổi nhà cung cấp/mô hình AI ngay trên giao diện. |
+| 18 | Tuần 4 | `feat/thai-18-workspace-integration` | `WorkspacePage.tsx` | Ghép nối hội thoại thời gian thực với danh sách tệp, khung xem trước, kéo thả tệp, đổi tên phiên và hoàn tác yêu cầu. |
