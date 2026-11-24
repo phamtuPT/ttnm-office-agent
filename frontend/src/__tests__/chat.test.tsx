@@ -101,4 +101,23 @@ describe("ChatPanel", () => {
     expect(container.querySelector(".msg.model img")).toBeNull();
   });
 
+  it("phân biệt trạng thái Đang lập kế hoạch… trước bước công cụ và Đang xử lý… khi công cụ đang chạy", () => {
+    const { rerender } = render(
+      <ChatPanel {...base} busy items={[{ kind: "text", role: "user", text: "Tạo bảng" }]} onSend={() => {}} />,
+    );
+    expect(screen.getByRole("status").textContent).toContain("Đang lập kế hoạch…");
+    rerender(
+      <ChatPanel
+        {...base}
+        busy
+        items={[
+          { kind: "text", role: "user", text: "Tạo bảng" },
+          { kind: "tool", id: "1", name: "excel_create_workbook", args: {}, status: "running" },
+        ]}
+        onSend={() => {}}
+      />,
+    );
+    expect(screen.getByRole("status").textContent).toContain("Đang xử lý…");
+  });
+
 });
