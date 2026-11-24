@@ -657,13 +657,13 @@ select:hover:not(:disabled) { border-color: var(--blue); background: var(--hover
 .context-chips select { max-width: 100%; }
 .workspace-local-header { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .workspace-local-header > .workspace-permission { margin-inline-start: auto; }
-.workspace-picker { --workspace-panel-inset: 18px; flex: 1; min-height: 0; overflow: auto; padding: clamp(16px, 5vw, 56px); }
-.workspace-picker-header, .workspace-picker > .local-workspace { width: min(100%, 760px); margin-inline: auto; }
+.workspace-picker { --workspace-panel-inset: 18px; display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: auto; padding: clamp(16px, 5vw, 56px); }
+.workspace-picker-header, .workspace-picker > .local-workspace { width: 100%; margin-inline: auto; }
 .workspace-picker-header > p { margin-block: 8px 16px; }
 .workspace-picker-title { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin-top: 8px; padding-inline-end: var(--workspace-panel-inset); }
 .workspace-picker-title > .title { margin: 0; }
 .workspace-picker-title > .btn { margin-inline-start: auto; }
-.workspace-picker > .local-workspace { margin-top: 20px; border-radius: var(--r-lg); background: var(--card); }
+.workspace-picker > .local-workspace { flex: 1 0 auto; overflow: visible; margin-top: 20px; border-radius: var(--r-lg); background: var(--card); }
 .local-workspace { padding: var(--workspace-panel-inset, 18px); overflow: auto; min-height: 0; }
 .workspace-local-header h2 { margin: 0; flex: 1; }
 .workspace-tree { list-style: none; padding: 0; margin: 12px 0; }
