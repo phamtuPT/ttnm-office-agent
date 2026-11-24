@@ -10,3 +10,4 @@
 | 04 | Tuần 2 | `docs/thai-04-design-system` | `DESIGN.md`, `DESIGN_RATIONALE.md` | Tài liệu hoá hệ thống thiết kế giao diện cửa sổ ứng dụng, bảng màu sáng/tối, chữ Inter Tight và lập luận thiết kế. |
 | 05 | Tuần 3 | `feat/thai-05-frontend-scaffold` | `package.json`, `package-lock.json`, `tsconfig.json`, `vite.config.ts` (+4 tệp) | Thiết lập cấu hình gói frontend React 18 + TypeScript + Vite cùng Dockerfile và Nginx phục vụ đóng gói. |
 | 06 | Tuần 3 | `feat/thai-06-styles-and-theme` | `styles.css`, `theme.ts` | Hiện thực bảng token màu sáng/tối, kiểu khung cửa sổ có dải tab liền khối, bố cục đáp ứng và quản lý theme. |
+| 07 | Tuần 3 | `feat/thai-07-routing-tabs-types` | `types.ts`, `router.ts`, `openTabs.ts` | Khai báo kiểu dữ liệu phiên/tệp/công cụ, bộ định tuyến hash và lưu trữ dải tab phiên đang mở. |
