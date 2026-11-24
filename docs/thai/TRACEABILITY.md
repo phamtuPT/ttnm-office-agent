@@ -23,3 +23,4 @@
 | 17 | Tuần 4 | `feat/thai-17-history-and-settings` | `HistoryDialog.tsx`, `SettingsDialog.tsx` | Cho phép xem chi tiết khác biệt từng thế hệ sao lưu để khôi phục và đổi nhà cung cấp/mô hình AI ngay trên giao diện. |
 | 18 | Tuần 4 | `feat/thai-18-workspace-integration` | `WorkspacePage.tsx` | Ghép nối hội thoại thời gian thực với danh sách tệp, khung xem trước, kéo thả tệp, đổi tên phiên và hoàn tác yêu cầu. |
 | 19 | Tuần 5 | `feat/thai-19-sus-survey-module` | `sus.py`, `SusPage.tsx` | Bổ sung điểm cuối tính điểm SUS chuẩn Brooke (1996), trang điền phiếu `#/sus`, trang thống kê `#/sus/ket-qua` và xuất CSV. |
+| 20 | Tuần 5 | `test/thai-20-unit-home-auth-sus` | `vitest.config.ts`, `setup.ts`, `home.test.tsx`, `auth-sus.test.tsx` (+2 tệp) | Thiết lập môi trường kiểm thử JSDOM/Vitest và bộ test đơn vị cho điều hướng Trang chủ, xác thực, phiếu SUS, công thức và KaTeX. |
