@@ -22,3 +22,4 @@
 | 16 | Tuần 4 | `feat/thai-16-chat-panel-and-confirm` | `ChatPanel.tsx`, `ConfirmDialog.tsx` | Hiển thị dòng kế hoạch, khối nhật ký công cụ, chip phân biệt ô neo/vùng khoá sửa, đính kèm ảnh, nút Dừng và xác nhận thao tác. |
 | 17 | Tuần 4 | `feat/thai-17-history-and-settings` | `HistoryDialog.tsx`, `SettingsDialog.tsx` | Cho phép xem chi tiết khác biệt từng thế hệ sao lưu để khôi phục và đổi nhà cung cấp/mô hình AI ngay trên giao diện. |
 | 18 | Tuần 4 | `feat/thai-18-workspace-integration` | `WorkspacePage.tsx` | Ghép nối hội thoại thời gian thực với danh sách tệp, khung xem trước, kéo thả tệp, đổi tên phiên và hoàn tác yêu cầu. |
+| 19 | Tuần 5 | `feat/thai-19-sus-survey-module` | `sus.py`, `SusPage.tsx` | Bổ sung điểm cuối tính điểm SUS chuẩn Brooke (1996), trang điền phiếu `#/sus`, trang thống kê `#/sus/ket-qua` và xuất CSV. |
