@@ -13,3 +13,4 @@
 | 07 | Tuần 3 | `feat/thai-07-routing-tabs-types` | `types.ts`, `router.ts`, `openTabs.ts` | Khai báo kiểu dữ liệu phiên/tệp/công cụ, bộ định tuyến hash và lưu trữ dải tab phiên đang mở. |
 | 08 | Tuần 3 | `feat/thai-08-icons-markdown-math` | `icons.tsx`, `Markdown.tsx`, `MathText.tsx` | Xây dựng hình thu nhỏ SVG cho từng loại tệp Office, trình hiển thị Markdown an toàn và công thức toán KaTeX. |
 | 09 | Tuần 3 | `feat/thai-09-topbar-and-home` | `TopBar.tsx`, `HomePage.tsx` | Hiện thực thanh cửa sổ dùng chung và màn hình Trang chủ với 4 ô tạo phiên mới, tìm kiếm, lọc và xoá phiên. |
+| 10 | Tuần 3 | `feat/thai-10-auth-and-app-shell` | `AuthPage.tsx`, `App.tsx`, `main.tsx` | Kết nối định tuyến màn hình, trạng thái đăng nhập tuỳ chọn, hộp thoại cài đặt và thông báo lỗi toàn cục. |
