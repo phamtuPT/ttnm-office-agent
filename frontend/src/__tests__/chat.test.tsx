@@ -215,4 +215,59 @@ describe("ChatPanel", () => {
     expect(onUndoTurn).toHaveBeenCalledOnce();
   });
 
+  it("hiển thị ảnh kết quả từ run_python trong chat với link tải và báo lỗi khi exit_code khác 0", () => {
+    const items: ChatItem[] = [
+      {
+        kind: "tool",
+        id: "py1",
+        name: "run_python",
+        args: { code: "plt.savefig('bieu_do.png')" },
+        status: "ok",
+        result: { exit_code: 0, stdout: "", stderr: "", outputs: [{ file: "bieu_do.png", saved_as_image: "anh-1.png" }] },
+      },
+      {
+        kind: "tool",
+        id: "py2",
+        name: "run_python",
+        args: { code: "df['Doanh thu']" },
+        status: "ok",
+        result: { exit_code: 1, stdout: "", stderr: "Traceback (most recent call last):\nKeyError: 'Doanh thu'", outputs: [] },
+      },
+    ];
+    const { container } = render(<ChatPanel {...base} items={items} onSend={() => {}} />);
+
+    const img = screen.getByRole("img", { name: "bieu_do.png" });
+    expect(img.getAttribute("src")).toBe("/api/sessions/s1/assets/anh-1.png");
+    const download = screen.getByRole("link", { name: /Tải ảnh/ });
+    expect(download.getAttribute("href")).toBe("/api/sessions/s1/assets/anh-1.png");
+    expect(download.getAttribute("download")).toBe("bieu_do.png");
+    expect(container.querySelector(".msg.model img")).toBeNull();
+
+    expect(screen.getByLabelText("lỗi")).toBeTruthy();
+    expect(screen.getByText(/KeyError: 'Doanh thu'/)).toBeTruthy();
+  });
+
+  it("đặt lại trạng thái Hiện tất cả Skill khi đóng menu Chọn Skill", async () => {
+    vi.spyOn(api, "skills").mockResolvedValue([
+      { name: "data-analyst", title: "Phân tích dữ liệu", description: "Phân tích Excel", kinds: ["xlsx"] },
+      { name: "business-report", title: "Báo cáo kinh doanh", description: "Báo cáo Word", kinds: ["docx"] },
+    ]);
+    render(<ChatPanel {...base} activeFileKind="xlsx" items={[]} onSend={() => {}} />);
+    const pickerBtn = await screen.findByRole("button", { name: "Chọn Skill" });
+
+    fireEvent.click(pickerBtn);
+    await screen.findByRole("option", { name: /Phân tích dữ liệu/ });
+    expect(screen.queryByRole("option", { name: /Báo cáo kinh doanh/ })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: /Hiện tất cả/ }));
+    await screen.findByRole("option", { name: /Báo cáo kinh doanh/ });
+
+    fireEvent.click(pickerBtn);
+    expect(screen.queryByRole("listbox", { name: "Chọn Skill" })).toBeNull();
+
+    fireEvent.click(pickerBtn);
+    await screen.findByRole("option", { name: /Phân tích dữ liệu/ });
+    expect(screen.queryByRole("option", { name: /Báo cáo kinh doanh/ })).toBeNull();
+  });
+
 });

@@ -295,13 +295,13 @@ export function WorkspaceFiles({ id, reload, onError, source, onQuick, permissio
         </p>)}
       </div>}
       {preview?.text !== undefined && <pre>{preview.text}</pre>}
-      {preview?.kind === "docx" && showReview && <WordReview key={file.path} fileId={file.path}
+      {preview?.kind === "docx" && showReview && <WordReview key={`review:${file.path}`} fileId={file.path}
         workspaceId={isDraft ? undefined : id} reloadKey={reload + refresh} onEdited={changed}
         onLocate={(index) => {
           setView("outline");
           setFile({ path: file.path, source: { target: { kind: "docx", paragraph: index }, revision: preview.revision } });
-        }} onError={onError} />}
-      {view === "edit" && preview?.kind === "docx" && <DirectOfficeEditor key={file.path}
+        }} onError={onError} onClose={() => setShowReview(false)} />}
+      {view === "edit" && preview?.kind === "docx" && <DirectOfficeEditor key={`editor:${file.path}`}
         path={file.path} workspaceId={isDraft ? undefined : id} revision={preview.revision}
         toolbarHost={formatHost} reload={reload + refresh} onSaved={changed} onSaving={writing} />}
       {view === "outline" && preview?.outline?.paragraphs?.map((p) => <p key={p.index}>
@@ -336,7 +336,7 @@ export function WorkspaceFiles({ id, reload, onError, source, onQuick, permissio
             clipboard: manualAllowed,
           }} />
       </div>}
-      {preview?.kind === "pptx" && <WorkspaceSlides key={file.path} id={isDraft ? undefined : id} path={file.path} preview={preview} reload={reload + refresh} editable={manualAllowed}
+      {preview?.kind === "pptx" && <WorkspaceSlides key={`slides:${file.path}`} id={isDraft ? undefined : id} path={file.path} preview={preview} reload={reload + refresh} editable={manualAllowed}
         toolbarHost={formatHost} onSaving={writing} onSaved={changed}
         initialIndex={selection?.file === fileName ? selection?.slides?.[0] : undefined}
         onSlide={selectSlide} />}

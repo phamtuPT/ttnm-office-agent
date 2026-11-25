@@ -1,5 +1,5 @@
 import { translator, useLocale, type Locale } from "../locale";
-import { BookOpen, Check, ChevronRight, FilePen, ImagePlus, LoaderCircle, Mic, Save, SendHorizontal, Square, Undo2, X } from "lucide-react";
+import { BookOpen, Check, ChevronRight, Download, FilePen, ImagePlus, LoaderCircle, Mic, Save, SendHorizontal, Square, Undo2, X } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { api, EXTENSIONS_CHANGED } from "../api";
 import type { ChatItem, FileKind, QuickActionDraft, Selection, SkillOption, Source, TurnAdditions } from "../types";
@@ -206,6 +206,10 @@ export function ChatPanel(p: Props) {
   const slashOpen = query !== undefined && !skillMenuDismissed;
   const showSkills = (slashOpen || skillPickerOpen) && !quick && !pending;
 
+  useEffect(() => {
+    if (!showSkills) setShowAllSkills(false);
+  }, [showSkills]);
+
   const filteredByKind = p.activeFileKind && !showAllSkills
     ? skills.filter((item) => !item.kinds?.length || item.kinds.includes(p.activeFileKind!))
     : skills;
@@ -270,7 +274,7 @@ export function ChatPanel(p: Props) {
         )}
         {toBlocks(p.items).map((b, i) =>
           b.kind === "tools"
-            ? <ToolLog key={i} items={b.items} />
+            ? <ToolLog key={i} items={b.items} sessionId={p.sessionId} />
             : <ChatRow key={i} item={b} busy={p.busy} undoBusy={p.undoBusy}
                 onUndoTurn={p.onUndoTurn} onOpenFile={p.onOpenFile} onOpenSource={p.onOpenSource} />,
         )}
@@ -429,29 +433,85 @@ export function ChatPanel(p: Props) {
   );
 }
 
-function ToolLog({ items }: { items: ToolItem[] }) {
+function collectToolImages(items: ToolItem[]): { asset: string; label: string }[] {
+  const seen = new Set<string>();
+  const out: { asset: string; label: string }[] = [];
+  const push = (asset: unknown, label?: unknown) => {
+    if (typeof asset !== "string" || !asset || seen.has(asset)) return;
+    seen.add(asset);
+    out.push({ asset, label: typeof label === "string" && label ? label : asset });
+  };
+  for (const t of items) {
+    if (Array.isArray(t.result?.outputs)) {
+      for (const item of t.result.outputs) {
+        if (item && typeof item === "object") {
+          const rec = item as Record<string, unknown>;
+          push(rec.saved_as_image, rec.file);
+        }
+      }
+    }
+    push(t.result?.created_image);
+  }
+  return out;
+}
+
+function ToolLog({ items, sessionId }: { items: ToolItem[]; sessionId: string }) {
   const { t: tr } = useLocale();
   const [open, setOpen] = useState<number | null>(null);
+  const images = collectToolImages(items);
   return (
-    <div className="term" role="log" aria-label={tr("Các bước trợ lý đã làm")}>
-      <div className="term-head"><i /><i /><i /> <span>{tr("công cụ ·")} {items.length} {tr("bước")}</span></div>
-      {items.map((t, i) => {
-        const mark = {
-          running: <LoaderCircle size={14} className="run spin" aria-label={tr("đang chạy")} />,
-          ok: <Check size={14} className="ok" aria-label={tr("xong")} />,
-          error: <X size={14} className="err" aria-label={tr("lỗi")} />,
-        }[t.status];
-        return (
-          <div key={i}>
-            <button className="term-line" onClick={() => setOpen(open === i ? null : i)} aria-expanded={open === i}>
-              <ChevronRight size={14} className="prompt" aria-hidden /> {t.name} {mark}{" "}
-              <span className="lbl">{tr(TOOL_LABELS[t.name] ?? "")}</span>
-              {t.status === "error" && t.result?.error ? <span className="err"> — {String(t.result.error)}</span> : null}
-            </button>
-            {open === i && <pre>{JSON.stringify({ args: t.args, result: t.result }, null, 2)}</pre>}
-          </div>
-        );
-      })}
+    <div className="tool-block">
+      <div className="term" role="log" aria-label={tr("Các bước trợ lý đã làm")}>
+        <div className="term-head"><i /><i /><i /> <span>{tr("công cụ ·")} {items.length} {tr("bước")}</span></div>
+        {items.map((t, i) => {
+          const exitCode = t.name === "run_python" && typeof t.result?.exit_code === "number" ? t.result.exit_code : 0;
+          const failed = t.status === "error" || (t.status === "ok" && exitCode !== 0);
+          const effectiveStatus = failed ? "error" : t.status;
+          const stderrLine = typeof t.result?.stderr === "string"
+            ? t.result.stderr.trim().split(/\r?\n/).filter(Boolean).at(-1)
+            : undefined;
+          const errorDetail = t.status === "error" && t.result?.error
+            ? String(t.result.error)
+            : failed
+              ? (stderrLine ? stderrLine.slice(0, 120) : tr("mã thoát {0}", exitCode))
+              : null;
+          const mark = {
+            running: <LoaderCircle size={14} className="run spin" aria-label={tr("đang chạy")} />,
+            ok: <Check size={14} className="ok" aria-label={tr("xong")} />,
+            error: <X size={14} className="err" aria-label={tr("lỗi")} />,
+          }[effectiveStatus];
+          return (
+            <div key={i}>
+              <button className="term-line" onClick={() => setOpen(open === i ? null : i)} aria-expanded={open === i}>
+                <ChevronRight size={14} className="prompt" aria-hidden /> {t.name} {mark}{" "}
+                <span className="lbl">{tr(TOOL_LABELS[t.name] ?? "")}</span>
+                {errorDetail ? <span className="err"> — {errorDetail}</span> : null}
+              </button>
+              {open === i && <pre>{JSON.stringify({ args: t.args, result: t.result }, null, 2)}</pre>}
+            </div>
+          );
+        })}
+      </div>
+      {images.length > 0 && (
+        <div className="tool-gallery" aria-label={tr("Ảnh kết quả")}>
+          {images.map((img) => {
+            const url = api.assetUrl(sessionId, img.asset);
+            return (
+              <figure key={img.asset} className="tool-image-card">
+                <a href={url} target="_blank" rel="noopener noreferrer">
+                  <img src={url} alt={img.label} loading="lazy" />
+                </a>
+                <figcaption>
+                  <span>{img.label}</span>
+                  <a className="btn small ghost" href={url} download={img.label}>
+                    <Download size={14} aria-hidden /> {tr("Tải ảnh")}
+                  </a>
+                </figcaption>
+              </figure>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }

@@ -1,12 +1,14 @@
+import { X } from "lucide-react";
 import { useLocale } from "../locale";
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import type { FileDiff, WordReviewState } from "../types";
 
-export function WordReview({ fileId, reloadKey, onEdited, onLocate, onError, workspaceId }: {
+export function WordReview({ fileId, reloadKey, onEdited, onLocate, onError, workspaceId, onClose }: {
   fileId: string; reloadKey: number; onEdited?: (diff: FileDiff) => void;
   workspaceId?: string;
   onLocate: (paragraph: number, revision: string) => void; onError?: (error: string) => void;
+  onClose?: () => void;
 }) {
   const { t: tr } = useLocale();
   const [review, setReview] = useState<WordReviewState>();
@@ -46,7 +48,15 @@ export function WordReview({ fileId, reloadKey, onEdited, onLocate, onError, wor
   };
 
   return <section className="word-review" aria-labelledby="word-review-title" aria-busy={busy}>
-    <h2 id="word-review-title" ref={heading} tabIndex={-1}>{tr("Đề xuất sửa")}</h2>
+    <div className="word-review-head">
+      <h2 id="word-review-title" ref={heading} tabIndex={-1}>{tr("Đề xuất sửa")}</h2>
+      {onClose && (
+        <button type="button" className="btn icon ghost" onClick={onClose}
+          title={tr("Đóng")} aria-label={tr("Đóng đề xuất sửa")}>
+          <X size={16} aria-hidden />
+        </button>
+      )}
+    </div>
     {error && <p role="alert">{error}</p>}
     {!review && !error && <p role="status">{tr("Đang tải đề xuất…")}</p>}
     {review && review.suggestions.length === 0 && <p>{tr("Không có đề xuất đang chờ duyệt.")}</p>}

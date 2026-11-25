@@ -213,3 +213,77 @@ describe("SlideViewer và ConfirmDialog", () => {
     expect(onToggleTheme).toHaveBeenCalledOnce();
   });
 });
+
+describe("WordReview và WorkspaceFiles", () => {
+  it("WordReview có nút đóng và WorkspaceFiles không nhân bản hay kẹt panel khi bấm Đến đoạn", async () => {
+    HTMLElement.prototype.scrollIntoView = vi.fn();
+    const { api } = await import("../api");
+    const { WordReview } = await import("../components/WordReview");
+    const { WorkspaceFiles } = await import("../components/WorkspaceFiles");
+
+    vi.spyOn(api, "workspaceSuggestions").mockResolvedValue({
+      revision: "rev1",
+      suggestions: [{ id: "9000", paragraph: 0, before: "Đoạn 1 gốc", after: "Đoạn 1 mới" }],
+      comments: [],
+    });
+
+    const onClose = vi.fn();
+    const { unmount } = render(
+      <WordReview fileId="doc.docx" reloadKey={0} onLocate={() => {}} onClose={onClose} />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Đóng đề xuất sửa" }));
+    expect(onClose).toHaveBeenCalledOnce();
+    unmount();
+
+    vi.spyOn(api, "workspaceEntries").mockResolvedValue({
+      id: "w1",
+      display_name: "WS",
+      connected: true,
+      entries: [],
+      next_cursor: null,
+    });
+    vi.spyOn(api, "workspacePreview").mockResolvedValue({
+      kind: "docx",
+      revision: "rev1",
+      outline: { paragraphs: [{ index: 0, text: "Đoạn 1 gốc" }] },
+    });
+    vi.spyOn(api, "workspaceHistory").mockResolvedValue({
+      revision: "rev1",
+      can_undo: false,
+      can_redo: false,
+      versions: [],
+    });
+    vi.spyOn(api, "canvas").mockResolvedValue({
+      revision: "rev1",
+      add: true,
+      margins: { top: 1, right: 1, bottom: 1, left: 1 },
+      page_width: 8.5,
+      items: [{ id: 0, text: "Đoạn 1 gốc", editable: true, style: "Normal" }],
+    });
+
+    const { container } = render(
+      <WorkspaceFiles
+        id="w1"
+        reload={0}
+        onError={() => {}}
+        source={null}
+        initialFile="thong-bao-nghi-le.docx"
+      />,
+    );
+
+    const reviewBtn = await screen.findByRole("button", { name: "Duyệt đề xuất" });
+    fireEvent.click(reviewBtn);
+    await screen.findByRole("button", { name: "Đến đoạn 1" });
+    expect(container.querySelectorAll(".word-review")).toHaveLength(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "Đến đoạn 1" }));
+    await screen.findByRole("button", { name: "Bản chỉnh sửa" });
+    expect(container.querySelectorAll(".word-review")).toHaveLength(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "Bản chỉnh sửa" }));
+    expect(container.querySelectorAll(".word-review")).toHaveLength(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "Đóng đề xuất sửa" }));
+    expect(container.querySelectorAll(".word-review")).toHaveLength(0);
+  });
+});

@@ -540,5 +540,9 @@
   "Tạo bài giảng kèm kịch bản thuyết trình chi tiết": "Build course slides with detailed speaker scripts",
   "Tạo báo cáo Word chuyên nghiệp kèm bảng số liệu": "Create a structured Word report with tables",
   "Tạo bảng tính Excel có công thức và biểu đồ": "Create an Excel workbook with formulas and charts",
-  "Lập dàn ý bài thuyết trình 8 slide kèm ghi chú nói": "Plan an 8-slide deck with speaker notes"
+  "Lập dàn ý bài thuyết trình 8 slide kèm ghi chú nói": "Plan an 8-slide deck with speaker notes",
+  "Đóng đề xuất sửa": "Close review suggestions",
+  "Ảnh kết quả": "Generated images",
+  "Tải ảnh": "Download image",
+  "mã thoát {0}": "exit code {0}"
 }

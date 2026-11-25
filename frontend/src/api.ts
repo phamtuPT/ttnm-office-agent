@@ -204,6 +204,7 @@ export const api = {
   pages: (fid: string) => request<{ available: boolean; pages: number; version?: number }>(`/api/files/${fid}/pages`),
   pageUrl: (fid: string, i: number, version: number) => `/api/files/${fid}/pages/${i}.png?v=${version}`,
   thumbnailUrl: (fid: string, version: number) => `/api/files/${fid}/thumbnail.png?v=${version}`,
+  assetUrl: (sessionId: string, name: string) => `/api/sessions/${sessionId}/assets/${encodeURIComponent(name)}`,
   versions: (fid: string) => request<FileVersion[]>(`/api/files/${fid}/versions`),
   undo: (fid: string) => request<OfficeFile>(`/api/files/${fid}/undo`, { method: "POST" }),
   redo: (fid: string) => request<OfficeFile>(`/api/files/${fid}/redo`, { method: "POST" }),

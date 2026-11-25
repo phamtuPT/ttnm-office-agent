@@ -689,3 +689,40 @@ def test_workspace_source_and_quick_action(tmp_path, monkeypatch):
             assert load_workbook(root / uploaded_path)["Doanh thu"]["A2"].value == 1
         finally:
             client.delete(url + "/connection")
+
+
+def test_workspace_session_assets_resolve_epoch_and_require_local(tmp_path, monkeypatch):
+    from app.db import SessionLocal
+    from app.tools.assets import save_asset
+    from app.versioning import store
+
+    root = tmp_path / "assets-ws"
+    root.mkdir()
+    (root / "sales.xlsx").write_bytes(xlsx_bytes())
+    origin = "http://127.0.0.1:5173"
+    monkeypatch.setattr(get_settings(), "local_workspace_enabled", True)
+    monkeypatch.setattr(get_settings(), "storage_dir", tmp_path / "storage")
+    monkeypatch.setattr(windows_fs, "pick", lambda: str(root))
+
+    with TestClient(app, base_url=origin, client=("127.0.0.1", 50000), headers={"origin": origin}) as client:
+        wid = client.post("/api/workspaces", json={}).json()["id"]
+        try:
+            with SessionLocal() as db:
+                epoch = db.get(Workspace, wid).epoch
+            assert epoch >= 1
+            sid = client.post("/api/sessions", json={"workspace_id": wid}).json()["id"]
+            asset_name = save_asset(store.assets_dir(sid) / f"workspace-{epoch}", png_bytes(), "image/png")
+
+            listed = client.get(f"/api/sessions/{sid}/assets")
+            assert listed.status_code == 200, listed.text
+            assert listed.json() == [asset_name]
+
+            fetched = client.get(f"/api/sessions/{sid}/assets/{asset_name}")
+            assert fetched.status_code == 200, fetched.text
+            assert fetched.content.startswith(b"\x89PNG\r\n\x1a\n")
+
+            with TestClient(app, base_url=origin, client=("127.0.0.1", 50000)) as non_local:
+                assert non_local.get(f"/api/sessions/{sid}/assets").status_code == 404
+                assert non_local.get(f"/api/sessions/{sid}/assets/{asset_name}").status_code == 404
+        finally:
+            client.delete(f"/api/workspaces/{wid}/connection")

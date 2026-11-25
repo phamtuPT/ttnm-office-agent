@@ -11,7 +11,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from .. import runtime_settings
-from ..db import ChatSession, File, FileVersion, Message, ToolCallLog, Turn, User
+from ..db import ChatSession, File, FileVersion, Message, ToolCallLog, Turn, User, Workspace
 from ..llm import get_provider
 from ..llm.base import LLMError
 from ..tools.assets import list_assets
@@ -405,18 +405,30 @@ def list_turns(session_id: str, request: Request, db: Session = Depends(get_db),
              for v in [getattr(t, c.name)]} for t in turns]
 
 
+def _session_assets_dir(db: Session, session: ChatSession, request: Request) -> Path:
+    base = store.assets_dir(session.id)
+    if not session.workspace_id:
+        return base
+    require_local(request)
+    workspace = db.get(Workspace, session.workspace_id)
+    if workspace is None:
+        raise HTTPException(404, "Workspace không tồn tại")
+    return base / f"workspace-{workspace.epoch}"
+
+
 @router.get("/{session_id}/assets")
-def assets(session_id: str, db: Session = Depends(get_db), user: User | None = Depends(current_user)):
-    get_session_or_404(db, session_id, user)
-    return list_assets(store.assets_dir(session_id))
+def assets(session_id: str, request: Request, db: Session = Depends(get_db), user: User | None = Depends(current_user)):
+    s = get_session_or_404(db, session_id, user)
+    return list_assets(_session_assets_dir(db, s, request))
 
 
 @router.get("/{session_id}/assets/{name}")
-def asset(session_id: str, name: str, db: Session = Depends(get_db), user: User | None = Depends(current_user)):
-    get_session_or_404(db, session_id, user)
-    if name not in list_assets(store.assets_dir(session_id)):
+def asset(session_id: str, name: str, request: Request, db: Session = Depends(get_db), user: User | None = Depends(current_user)):
+    s = get_session_or_404(db, session_id, user)
+    adir = _session_assets_dir(db, s, request)
+    if name not in list_assets(adir):
         raise HTTPException(404, "Không có ảnh này")
-    return FileResponse(store.assets_dir(session_id) / name)
+    return FileResponse(adir / name)
 
 
 @router.post("/{session_id}/transcribe")

@@ -71,8 +71,9 @@ export function PreviewPane(p: Props) {
         {file.kind === "pptx" && tr("Duyệt slide và đánh dấu những slide cần gửi cho trợ lý.")}
       </p>
       <div className="preview-body">
-        {file.kind === "docx" && showReview && <WordReview key={file.id} fileId={file.id} reloadKey={p.reloadKey}
-          onEdited={p.onEdited} onLocate={(index, revision) => p.onReviewLocate?.(index, revision)} onError={p.onError} />}
+        {file.kind === "docx" && showReview && <WordReview key={`review:${file.id}`} fileId={file.id} reloadKey={p.reloadKey}
+          onEdited={p.onEdited} onLocate={(index, revision) => p.onReviewLocate?.(index, revision)} onError={p.onError}
+          onClose={() => setShowReview(false)} />}
         {file.kind === "xlsx" && <XlsxView {...p} selection={sel} />}
         {file.kind === "docx" && (printView ? <DocxPrint {...p} /> : <OutlineView {...p} selection={sel} />)}
         {file.kind === "pptx" && <SlidesView {...p} selection={sel} />}
