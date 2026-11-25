@@ -159,7 +159,7 @@ export function SettingsDialog(p: { onClose: () => void; onSaved: (s: AppSetting
             {s.provider !== "ollama" && (
               <label className="check">
                 <input type="checkbox" checked={s.pii_masking} onChange={(e) => setS({ ...s, pii_masking: e.target.checked })} />
-                {tr("Che email, số điện thoại, số thẻ, đường dẫn trước khi gửi lên đám mây")}
+                {tr("Che email, SĐT, CCCD 12 số, mã số thuế, số thẻ, đường dẫn trước khi gửi lên đám mây (chưa che chữ trong ảnh)")}
               </label>
             )}
           </div>
@@ -168,7 +168,7 @@ export function SettingsDialog(p: { onClose: () => void; onSaved: (s: AppSetting
           <p className="hint">{tr("Máy chủ chưa cài LibreOffice: slide hiển thị dạng dàn ý và trợ lý không tự kiểm tra bố cục bằng hình ảnh.")}</p>
         )}
         <div className="modal-actions">
-          <button className="btn" onClick={p.onClose}>{tr("Huỷ")}</button>
+          <button className="btn" onClick={p.onClose}>{tr("Hủy")}</button>
           <button className="btn solid" onClick={save} disabled={saving}>{saving ? tr("Đang lưu…") : tr("Lưu")}</button>
         </div>
         </>}

@@ -9,6 +9,7 @@ import { DirectOfficeEditor } from "./DirectOfficeEditor";
 import { SlideViewer } from "./SlideViewer";
 import { SelectionActions } from "./SelectionActions";
 import { ManualEditor, type EditTarget } from "./ManualEditor";
+import { WordReview } from "./WordReview";
 
 import { WorkspacePermissionDropdown, WorkspaceTree } from "./WorkspaceTree";
 
@@ -64,6 +65,7 @@ export function WorkspaceFiles({ id, reload, onError, source, onQuick, permissio
   const sourceParagraph = useRef<HTMLElement>(null);
   const [history, setHistory] = useState<Awaited<ReturnType<typeof api.workspaceHistory>> | null>(null);
   const [showHistory, setShowHistory] = useState(false);
+  const [showReview, setShowReview] = useState(false);
   const [quickSelection, setQuickSelection] = useState<Selection | null>(null);
   const update = () => setRefresh((n) => n + 1);
   const openFile = (path: string) => {
@@ -71,6 +73,7 @@ export function WorkspaceFiles({ id, reload, onError, source, onQuick, permissio
     setView("edit");
     setHistory(null);
     setShowHistory(false);
+    setShowReview(false);
     setFile({ path });
   };
 
@@ -128,6 +131,14 @@ export function WorkspaceFiles({ id, reload, onError, source, onQuick, permissio
     }
   }, [source, onSelect]);
 
+  const mountedReload = useRef(reload);
+  useEffect(() => {
+    if (reload === mountedReload.current) return;
+    mountedReload.current = reload;
+    setView("edit");
+    setFile((cur) => (cur?.source ? { path: cur.path } : cur));
+  }, [reload]);
+
   useEffect(() => {
     let current = true;
     if (!file) setLoaded(null);
@@ -173,6 +184,7 @@ export function WorkspaceFiles({ id, reload, onError, source, onQuick, permissio
     setFile(null);
     setHistory(null);
     setShowHistory(false);
+    setShowReview(false);
     update();
   };
   const saveExisting = () => {
@@ -259,6 +271,10 @@ export function WorkspaceFiles({ id, reload, onError, source, onQuick, permissio
           })}>{direction === "undo" ? <Undo2 size={16} aria-hidden /> : <Redo2 size={16} aria-hidden />}</button>)}
         <button className="btn icon" title={tr("Lịch sử")} aria-label={tr("Lịch sử")} disabled={busy || !preview} aria-expanded={showHistory}
           onClick={isDraft ? onDraftHistory : () => setShowHistory(!showHistory)}><History size={16} aria-hidden /></button>
+        {preview?.kind === "docx" && <>
+          {view === "outline" && <button type="button" className="btn" onClick={() => setView("edit")}>{tr("Bản chỉnh sửa")}</button>}
+          <button type="button" className="btn" onClick={() => setShowReview((open) => !open)} aria-expanded={showReview}>{tr("Duyệt đề xuất")}</button>
+        </>}
         {view === "edit" && preview && ["docx", "xlsx", "pptx"].includes(preview.kind) &&
           <div className="office-tools-host" data-kind={preview.kind} ref={setFormatHost} />}
         {saveNotice === file.path ? <span className="hint" role="status">{tr("Tệp được lưu tự động.")}</span>
@@ -279,6 +295,12 @@ export function WorkspaceFiles({ id, reload, onError, source, onQuick, permissio
         </p>)}
       </div>}
       {preview?.text !== undefined && <pre>{preview.text}</pre>}
+      {preview?.kind === "docx" && showReview && <WordReview key={file.path} fileId={file.path}
+        workspaceId={isDraft ? undefined : id} reloadKey={reload + refresh} onEdited={changed}
+        onLocate={(index) => {
+          setView("outline");
+          setFile({ path: file.path, source: { target: { kind: "docx", paragraph: index }, revision: preview.revision } });
+        }} onError={onError} />}
       {view === "edit" && preview?.kind === "docx" && <DirectOfficeEditor key={file.path}
         path={file.path} workspaceId={isDraft ? undefined : id} revision={preview.revision}
         toolbarHost={formatHost} reload={reload + refresh} onSaved={changed} onSaving={writing} />}
@@ -347,6 +369,13 @@ function WorkspaceSlides({ id, path, preview, initialIndex, onSlide, reload, edi
   const images = rendered?.revision === preview.revision ? rendered : null;
   const slides = preview.outline?.slides ?? [];
   return <SlideViewer slides={slides} initialIndex={initialIndex} onSlide={onSlide} busy={editing}
+    onSaveNotes={editable ? async (slideId, notes) => {
+      onSaving?.(true);
+      try {
+        await api.editCanvas(path, preview.revision, { op: "pptx.update_notes", slide_id: slideId, text: notes }, id);
+        onSaved();
+      } finally { onSaving?.(false); }
+    } : undefined}
     onAdd={editable ? async () => {
       onSaving?.(true);
       try {

@@ -6,7 +6,7 @@ export type Locale = "en" | "vi";
 export const LocaleContext = createContext<Locale>("vi");
 
 export function loadLocale(): Locale {
-  return readPreference("language") === "vi" ? "vi" : "en";
+  return readPreference("language") === "en" ? "en" : "vi";
 }
 
 export function translator(locale: Locale) {

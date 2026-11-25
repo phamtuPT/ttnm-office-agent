@@ -182,4 +182,37 @@ describe("ChatPanel", () => {
     expect(screen.getByRole("status").textContent).toContain("Đang xử lý…");
   });
 
+  it("lọc Skill theo loại tệp đang mở, hỗ trợ nút Hiện tất cả và nút Chọn Skill", async () => {
+    vi.spyOn(api, "skills").mockResolvedValue([
+      { name: "data-analyst", title: "Phân tích dữ liệu", description: "Phân tích Excel", kinds: ["xlsx"] },
+      { name: "business-report", title: "Báo cáo kinh doanh", description: "Báo cáo Word", kinds: ["docx"] },
+    ]);
+    render(<ChatPanel {...base} activeFileKind="xlsx" items={[]} onSend={() => {}} />);
+    const pickerBtn = await screen.findByRole("button", { name: "Chọn Skill" });
+    fireEvent.click(pickerBtn);
+    await screen.findByRole("option", { name: /Phân tích dữ liệu/ });
+    expect(screen.queryByRole("option", { name: /Báo cáo kinh doanh/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /Hiện tất cả/ }));
+    await screen.findByRole("option", { name: /Báo cáo kinh doanh/ });
+  });
+
+  it("hiển thị gợi ý nhanh khi trống và nút Hoàn tác lượt này trên câu trả lời có sửa tệp", () => {
+    const onUndoTurn = vi.fn();
+    const { rerender } = render(<ChatPanel {...base} activeFileKind="xlsx" items={[]} onSend={() => {}} onUndoTurn={onUndoTurn} />);
+    const starter = screen.getByRole("button", { name: /Phân tích dữ liệu, thêm công thức/ });
+    fireEvent.click(starter);
+    expect((screen.getByLabelText("Yêu cầu") as HTMLTextAreaElement).value).toContain("Phân tích dữ liệu");
+
+    rerender(
+      <ChatPanel
+        {...base}
+        items={[{ kind: "text", role: "model", text: "Đã sửa ô B2.", canUndo: true }]}
+        onSend={() => {}}
+        onUndoTurn={onUndoTurn}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Hoàn tác lượt này" }));
+    expect(onUndoTurn).toHaveBeenCalledOnce();
+  });
+
 });

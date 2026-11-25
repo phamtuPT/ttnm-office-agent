@@ -38,7 +38,7 @@ def store_import(body: ImportSkill, db: Session, name: str | None = None):
     if name is not None and skill.name != name:
         raise HTTPException(422, "Tên trong SKILL.md phải khớp tên skill.")
     name = skill.name
-    if name == skills.BUILTIN_NAME:
+    if name in skills.builtin_names():
         raise HTTPException(409, "Skill mẫu chỉ có thể bật hoặc tắt.")
     existing = skills.get_skill(db, name)
     skill.enabled = existing.enabled if existing else True
@@ -68,7 +68,7 @@ def toggle_skill(name: str, body: ToggleSkill, db: Session = Depends(get_db), _a
 
 @router.delete("/{name}")
 def delete_skill(name: str, db: Session = Depends(get_db), _admin=Depends(require_admin)):
-    if name == skills.BUILTIN_NAME:
+    if name in skills.builtin_names():
         raise HTTPException(409, "Skill mẫu chỉ có thể bật hoặc tắt.")
     row = db.get(AppSetting, skills.setting_key(name))
     if row is None:

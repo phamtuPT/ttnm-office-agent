@@ -87,9 +87,15 @@ export interface WordSuggestion {
   before: string;
   after: string;
 }
+export interface WordComment {
+  id: string;
+  author: string;
+  text: string;
+}
 export interface WordReviewState {
   revision: string;
   suggestions: WordSuggestion[];
+  comments?: WordComment[];
 }
 
 export interface FileDiff {
@@ -127,7 +133,7 @@ export interface AppSettings {
 }
 
 export type ChatItem =
-  | { kind: "text"; role: "user" | "model"; text: string; streaming?: boolean; sources?: Source[] }
+  | { kind: "text"; role: "user" | "model"; text: string; streaming?: boolean; sources?: Source[]; turnId?: string | null; canUndo?: boolean }
   | { kind: "tool"; id: string | null; name: string; args: Record<string, unknown>; status: "running" | "ok" | "error"; result?: Record<string, unknown> }
   | { kind: "change"; fileId: string; fileName: string; version: number; summary: string }
   | { kind: "notice"; text: string };
@@ -139,14 +145,14 @@ export interface ConfirmRequest {
 }
 
 export interface TurnAdditions { skill?: string; reply_preferences?: import("./preferences").ReplyPreferences }
-export interface SkillOption { name: string; description: string }
+export interface SkillOption { name: string; description: string; title?: string; kinds?: FileKind[] }
 export interface ManagedSkill extends SkillOption { content: string; enabled: boolean; builtin: boolean }
 
 /** Sự kiện server → client. Đặc tả: docs/API.md */
 export type ServerEvent =
   | { type: "turn.start"; turn_id: string; provider: string; model: string }
   | { type: "skill.selected"; name: string }
-  | { type: "turn.end" | "turn.cancelled" }
+  | { type: "turn.end" | "turn.cancelled"; turn_id?: string }
   | { type: "message.delta"; text: string }
   | { type: "message.done"; text: string; sources?: Source[] }
   | { type: "tool.start"; id: string | null; name: string; args: Record<string, unknown> }

@@ -63,6 +63,7 @@ class Connection:
         self.ws, self.db, self.session_id = ws, db, session_id
         self.settings = get_settings()
         self.turn: asyncio.Task | None = None
+        self.naming_task: asyncio.Task | None = None
         self.confirms: dict[str, asyncio.Future] = {}
         self.send_lock = asyncio.Lock()
         self.disconnected = False
@@ -104,6 +105,8 @@ class Connection:
                     fut.set_result(False)
             if self.turn and not self.turn.done():
                 await self.turn  # để lượt chạy xong và lưu lịch sử
+            if self.naming_task and not self.naming_task.done():
+                self.naming_task.cancel()
 
     async def confirm(self, tool_name: str, args: dict) -> bool:
         if self.disconnected:
@@ -238,7 +241,11 @@ class Connection:
                 async with asyncio.timeout(self.settings.turn_timeout_s):
                     if skill_name is None and quick is None and text and cfg.provider != "mock":
                         masked_text = pii.mask_text(text) if pii else text
-                        skill = await skills.auto_select(skills.catalog(self.db), masked_text, provider.quick)
+                        active_obj = next((f for f in files if f["name"] == active_file), None)
+                        active_kind = active_obj["kind"] if active_obj else (files[0]["kind"] if len(files) == 1 else None)
+                        skill = await skills.auto_select(
+                            skills.catalog(self.db), masked_text, provider.quick, active_kind=active_kind,
+                        )
                         if skill:
                             skill = skills.get_skill(self.db, skill.name)
                             if skill and not skill.enabled:
@@ -282,17 +289,25 @@ class Connection:
         self.db.commit()
         await self.send({"type": "turn.end", "turn_id": turn.id})
 
-        if session.title in DEFAULT_TITLES and text:
-            await self._name_session(provider, session, text, pii)
+        if session.title in DEFAULT_TITLES and text and not (self.naming_task and not self.naming_task.done()):
+            self.naming_task = asyncio.create_task(self._name_session(provider, text, pii))
 
-    async def _name_session(self, provider, session: ChatSession, text: str, pii: Anonymizer | None) -> None:
+    async def _name_session(self, provider, text: str, pii: Anonymizer | None) -> None:
         try:
             title = await provider.quick(
                 "Đặt tiêu đề ngắn (tối đa 6 từ, tiếng Việt) cho cuộc trò chuyện bắt đầu bằng câu dưới. "
                 f"Chỉ trả về tiêu đề.\n{pii.mask_text(text) if pii else text}")
             title = pii.unmask_text(title) if pii else title
+        except asyncio.CancelledError:
+            return
         except Exception:
             title = text[:40]
-        session.title = title.strip().strip('"')[:200] or text[:40]
-        self.db.commit()
-        await self.send({"type": "session.title", "title": session.title})
+        cleaned = title.strip().strip('"')[:200] or text[:40]
+        with SessionLocal() as db:
+            session = db.get(ChatSession, self.session_id)
+            if not session or session.title not in DEFAULT_TITLES:
+                return
+            session.title = cleaned
+            db.commit()
+        if not self.disconnected:
+            await self.send({"type": "session.title", "title": cleaned})

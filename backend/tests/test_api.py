@@ -411,3 +411,37 @@ def test_word_join_previous_preserves_runs_and_respects_table_boundaries():
     assert merged.paragraphs[0].runs[1].italic
     with pytest.raises(ToolError):
         edit_word(data, Edit(op="docx.join_previous", paragraph=2))
+
+
+def test_messages_persist_tool_logs_and_can_undo(monkeypatch):
+    from app.llm.mock import MockProvider
+    from .conftest import xlsx_bytes
+
+    provider = MockProvider([
+        {"tool_calls": [{"name": "excel_write_cells", "args": {
+            "file": "so.xlsx", "sheet": "Doanh thu", "cells": [{"ref": "B2", "value": 999}],
+        }}]},
+        {"text": "Đã cập nhật ô B2."},
+    ])
+    monkeypatch.setattr("app.api.ws.get_provider", lambda _cfg: provider)
+    with _client() as c:
+        c.put("/api/settings", json={"provider": "mock"})
+        sid = _session(c)
+        c.post(f"/api/sessions/{sid}/files", files={"file": ("so.xlsx", xlsx_bytes(), "application/octet-stream")})
+        with c.websocket_connect(f"/ws/sessions/{sid}") as ws:
+            ws.send_json({"type": "chat", "text": "Sửa B2 thành 999"})
+            while True:
+                if ws.receive_json()["type"] == "turn.end":
+                    break
+        msgs = c.get(f"/api/sessions/{sid}/messages").json()
+        model_msgs = [m for m in msgs if m["role"] == "model"]
+        assert len(model_msgs) == 1
+        assert model_msgs[0]["can_undo"] is True
+        assert [t["name"] for t in model_msgs[0]["tools"]] == ["excel_write_cells"]
+        assert model_msgs[0]["tools"][0]["ok"] is True
+
+        assert c.post(f"/api/sessions/{sid}/undo-last").status_code == 200
+        msgs_after = c.get(f"/api/sessions/{sid}/messages").json()
+        model_after = [m for m in msgs_after if m["role"] == "model"]
+        assert model_after[0]["can_undo"] is False
+        assert [t["name"] for t in model_after[0]["tools"]] == ["excel_write_cells"]

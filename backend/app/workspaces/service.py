@@ -13,7 +13,7 @@ from openpyxl.utils.cell import range_boundaries
 
 from ..config import get_settings
 from ..db import SessionLocal, ToolCallLog, Turn, Workspace
-from . import bridge, windows_fs
+from . import bridge, managed_fs, windows_fs
 
 RIGHTS = ("read", "edit", "delete", "create")
 OFFICE = {"xlsx", "docx", "pptx"}
@@ -35,12 +35,13 @@ def local(connection):
     ui = urlsplit(cfg.local_workspace_origin)
     peers = {"127.0.0.1", "::1"}
     companion = bridge.enabled()
-    if companion:
+    managed = managed_fs.enabled()
+    if companion or managed:
         try:
             peers = {socket.gethostbyname("frontend")}
         except OSError:
             return False
-    return ((os.name == "nt" or companion) and cfg.local_workspace_enabled and ui.hostname in {"127.0.0.1", "localhost"}
+    return ((os.name == "nt" or companion or managed) and cfg.local_workspace_enabled and ui.hostname in {"127.0.0.1", "localhost"}
             and connection.client is not None and connection.client.host in peers
             and connection.headers.get("host") == ui.netloc
             and (origin == cfg.local_workspace_origin or (origin is None and site == "same-origin"
@@ -305,16 +306,18 @@ class WorkspaceAccess:
         root.replace(path, (vault / chain[target]).read_bytes(), revision, self._authorize(rules, path, "read", "edit"))
         self._write_chain(vault, chain, target)
 
-    def undo_request(self, db, session_id, *, exclude_turn=None):
+    def _undo_plan(self, root, rules, db, session_id, *, exclude_turn=None):
         logs = db.query(ToolCallLog).join(Turn, ToolCallLog.turn_id == Turn.id).filter(
             ToolCallLog.session_id == session_id, ToolCallLog.ok.is_(True), Turn.status != "running",
         ).order_by(Turn.created_at.desc(), ToolCallLog.created_at).all()
-        changes = [row for row in logs if row.turn_id != exclude_turn and row.result.get("workspace_revision")]
+        changes = [row for row in logs if row.turn_id != exclude_turn and isinstance(row.result, dict)
+                   and row.result.get("workspace_revision")]
         if not changes:
             raise WorkspaceError("Chưa có yêu cầu nào đã sửa tệp để hoàn tác")
+        turn_id = changes[0].turn_id
         chain_changes = {}
         for row in changes:
-            if row.turn_id != changes[0].turn_id:
+            if row.turn_id != turn_id:
                 break
             file = row.result["file"]
             before, after, file_key = (row.result["workspace_revision"][name] for name in ("before", "after", "file_key"))
@@ -326,15 +329,27 @@ class WorkspaceAccess:
                 before = original
             chain_changes[key] = (file, before, after, file_key)
 
+        operations = []
+        for path, before, after, file_key in chain_changes.values():
+            root.identify(path, authorize=self._authorize(rules, path, "read", "edit"))
+            vault, chain, cursor, revision = self._version_state(root, rules, path)
+            if vault.name != file_key or chain[cursor] != after or before not in chain[:cursor] or not (vault / before).is_file():
+                raise WorkspaceError("Có tệp đã thay đổi sau yêu cầu. Hãy kiểm tra lịch sử trước khi khôi phục.")
+            target = max(i for i, digest in enumerate(chain[:cursor]) if digest == before)
+            operations.append((path, vault, chain, cursor, target, revision))
+        return turn_id, operations
+
+    def can_undo_turn(self, db, session_id) -> str | None:
+        try:
+            with self.open() as (root, rules):
+                turn_id, _ = self._undo_plan(root, rules, db, session_id)
+                return turn_id
+        except OSError:
+            return None
+
+    def undo_request(self, db, session_id, *, exclude_turn=None):
         with self.open() as (root, rules):
-            operations = []
-            for path, before, after, file_key in chain_changes.values():
-                root.identify(path, authorize=self._authorize(rules, path, "read", "edit"))
-                vault, chain, cursor, revision = self._version_state(root, rules, path)
-                if vault.name != file_key or chain[cursor] != after or before not in chain[:cursor] or not (vault / before).is_file():
-                    raise WorkspaceError("Có tệp đã thay đổi sau yêu cầu. Hãy kiểm tra lịch sử trước khi khôi phục.")
-                target = max(i for i, digest in enumerate(chain[:cursor]) if digest == before)
-                operations.append((path, vault, chain, cursor, target, revision))
+            _, operations = self._undo_plan(root, rules, db, session_id, exclude_turn=exclude_turn)
             completed = []
             try:
                 for path, vault, chain, cursor, target, revision in operations:

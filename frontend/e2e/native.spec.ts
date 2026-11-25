@@ -131,6 +131,7 @@ test("FILE-01 / PPT-01 thêm slide, lưu và gửi đúng scope slide đang mở
   const rail = page.locator(".slide-rail");
   const chat = page.locator(".chat");
   const selected = chat.locator(".context-chips");
+  await rail.getByRole("button", { name: "Slide 1", exact: true }).click();
   await expect(selected.getByText(/slide 1/i)).toBeVisible();
   await rail.getByRole("button", { name: "Add slide" }).click();
   await expect(selected.getByText(/slide 2/i)).toBeVisible();

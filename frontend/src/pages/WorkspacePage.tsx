@@ -15,7 +15,7 @@ import { type BarProps, TopBar } from "../components/TopBar";
 import { openTab } from "../openTabs";
 import type { ReplyPreferences } from "../preferences";
 import { navigate } from "../router";
-import type { ChatSession, FileDiff, OfficeFile, PreviewLocation, QuickActionDraft, QuickActionId, Selection, Source } from "../types";
+import type { ChatSession, FileDiff, FileKind, OfficeFile, PreviewLocation, QuickActionDraft, QuickActionId, Selection, Source } from "../types";
 import { useChatSocket } from "../useChatSocket";
 
 /** Không gian làm việc của một phiên: tài liệu và hội thoại cạnh nhau. */
@@ -52,6 +52,7 @@ export function WorkspacePage({ sessionId, bar, onError, replyPreferences }: {
     setFileId(id);
   };
   const [reloadKey, setReloadKey] = useState(0);
+  const [undoBusy, setUndoBusy] = useState(false);
   const [diffs, setDiffs] = useState<Record<string, FileDiff>>({});
   const [showHistory, setShowHistory] = useState(false);
   const [dragging, setDragging] = useState(false);
@@ -229,6 +230,28 @@ export function WorkspacePage({ sessionId, bar, onError, replyPreferences }: {
     return () => window.removeEventListener("keydown", save);
   }, [draft, saveDialog, closing]);
   const activeFile = session?.workspace_id && !draft ? workspaceFile : file?.name ?? null;
+  const activeFileKind: FileKind | null = activeFile
+    ? (activeFile.toLowerCase().endsWith(".docx") ? "docx"
+      : activeFile.toLowerCase().endsWith(".xlsx") ? "xlsx"
+      : activeFile.toLowerCase().endsWith(".pptx") ? "pptx" : null)
+    : file?.kind ?? session?.kind ?? null;
+  const undoLastTurn = async () => {
+    if (undoBusy || chat.busy) return;
+    setUndoBusy(true);
+    try {
+      await api.undoLastRequest(sessionId);
+      chat.markTurnUndone();
+      clearLocation();
+      setSelection(null);
+      setDiffs({});
+      setReloadKey((k) => k + 1);
+      await refreshFiles();
+    } catch (e) {
+      onError((e as Error).message);
+    } finally {
+      setUndoBusy(false);
+    }
+  };
   const activeSelection = selection?.file === activeFile ? selection : null;
   const showQuickDraft = (draft: QuickActionDraft) => {
     setAssistantOpen(true);
@@ -385,8 +408,11 @@ export function WorkspacePage({ sessionId, bar, onError, replyPreferences }: {
           items={chat.items}
           busy={chat.busy}
           connected={chat.connected}
+          activeFileKind={activeFileKind}
           needsSave={!!draft}
           onSaveDraft={openSaveDialog}
+          onUndoTurn={undoLastTurn}
+          undoBusy={undoBusy}
           selection={activeSelection}
           quickDraft={quickDraft}
           quickValid={quickValid}

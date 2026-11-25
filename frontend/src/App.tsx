@@ -158,6 +158,8 @@ export default function App() {
   const bar: BarProps = {
     settings,
     onOpenSettings: (section = "models") => setSettingsSection(section),
+    theme,
+    onToggleTheme: () => setMode(theme === "dark" ? "light" : "dark"),
     manageExtensions: !!auth && (!auth.enabled || !!auth.user?.is_admin),
     workspaceEnabled: workspaceEnabled === true,
     workspaces: openWorkspaces,

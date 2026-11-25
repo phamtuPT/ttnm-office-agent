@@ -44,6 +44,13 @@ export function readRange(wb: XLSX.WorkBook, ref: string | null, fallbackSheet: 
   return out;
 }
 
+const CHART_TYPE_LABELS: Record<string, string> = {
+  column: "cột",
+  bar: "thanh",
+  line: "đường",
+  pie: "tròn",
+};
+
 export function ChartView({ chart, wb, sheet, evaluate }: { chart: ChartInfo; wb: XLSX.WorkBook; sheet: string; evaluate?: Evaluate }) {
   const { t: tr } = useLocale();
   const series = chart.series.map((s, i) => ({
@@ -55,11 +62,12 @@ export function ChartView({ chart, wb, sheet, evaluate }: { chart: ChartInfo; wb
   const cats = readRange(wb, chart.series[0]?.categories ?? null, sheet, evaluate).map((c, i) => String(c ?? i + 1));
   const labels = Array.from({ length: n }, (_, i) => cats[i] ?? String(i + 1));
   const title = chart.title || tr("Biểu đồ");
+  const typeLabel = tr(CHART_TYPE_LABELS[chart.type] ?? chart.type);
   const hasFormulaGaps = chart.series.some((s) => readRange(wb, s.values, sheet, evaluate).some((v) => v === null));
 
   return (
-    <figure className="chart-card" aria-label={tr("{0}: biểu đồ {1}", title, chart.type)}>
-      <h4>{title} <span className="dim mono" style={{ fontSize: 11 }}>{chart.type} · {chart.anchor}</span></h4>
+    <figure className="chart-card" aria-label={tr("{0}: biểu đồ {1}", title, typeLabel)}>
+      <h4>{title} <span className="dim mono" style={{ fontSize: 11 }}>{typeLabel}{chart.anchor ? ` · ${chart.anchor}` : ""}</span></h4>
       <svg viewBox={`0 0 ${W} ${H}`} role="img">
         {chart.type === "pie" ? <Pie values={series[0]?.values ?? []} labels={labels} /> :
           <Axes series={series} labels={labels} kind={chart.type} />}
@@ -88,8 +96,10 @@ function Axes({ series, labels, kind }: { series: { values: number[]; color: str
   const horizontal = kind === "bar";
 
   if (horizontal) {
+    const ml = 58;
+    const hpw = W - ml - M.r;
     const sh = ph / n;
-    const x = (v: number) => M.l + ((v - min) / span) * pw;
+    const x = (v: number) => ml + ((v - min) / span) * hpw;
     const bh = (sh * 0.7) / series.length;
     return (
       <g>
@@ -100,39 +110,47 @@ function Axes({ series, labels, kind }: { series: { values: number[]; color: str
             <title>{`${l} · ${s.name}: ${s.values[i] ?? 0}`}</title>
           </rect>
         )))}
-        {labels.map((l, i) => <text key={l + i} x={M.l - 4} y={M.t + i * sh + sh / 2 + 3} textAnchor="end">{l.slice(0, 6)}</text>)}
+        {labels.map((l, i) => <text key={l + i} x={ml - 4} y={M.t + i * sh + sh / 2 + 3} textAnchor="end">{l.length > 10 ? l.slice(0, 9) + "…" : l}</text>)}
       </g>
     );
   }
   const bw = (slot * 0.7) / series.length;
+  const tickLabels = ticks.map((t) => Number(t.toFixed(1)).toLocaleString("vi-VN"));
+  const ml = Math.max(46, Math.min(92, Math.max(...tickLabels.map((s) => s.length)) * 6.5 + 12));
+  const vpw = W - ml - M.r;
+  const vslot = vpw / n;
+  const vbw = (vslot * 0.7) / series.length;
+  const maxChars = Math.max(10, Math.floor(vslot / 6.2));
+  void bw;
   return (
     <g>
-      {ticks.map((t) => (
+      {ticks.map((t, ti) => (
         <g key={t}>
-          <line className="axis" x1={M.l} x2={W - M.r} y1={y(t)} y2={y(t)} strokeDasharray={t === 0 ? undefined : "2 3"} />
-          <text x={M.l - 4} y={y(t) + 3} textAnchor="end">{Number(t.toFixed(1)).toLocaleString("vi-VN")}</text>
+          <line className="axis" x1={ml} x2={W - M.r} y1={y(t)} y2={y(t)} strokeDasharray={t === 0 ? undefined : "2 3"} />
+          <text x={ml - 4} y={y(t) + 3} textAnchor="end">{tickLabels[ti]}</text>
         </g>
       ))}
       {kind === "line"
         ? series.map((s) => (
             <g key={s.name}>
               <polyline fill="none" stroke={s.color} strokeWidth={2}
-                points={s.values.map((v, i) => `${M.l + slot * i + slot / 2},${y(v)}`).join(" ")} />
-              {s.values.map((v, i) => <circle key={i} cx={M.l + slot * i + slot / 2} cy={y(v)} r={3} fill={s.color}><title>{`${labels[i]}: ${v}`}</title></circle>)}
+                points={s.values.map((v, i) => `${ml + vslot * i + vslot / 2},${y(v)}`).join(" ")} />
+              {s.values.map((v, i) => <circle key={i} cx={ml + vslot * i + vslot / 2} cy={y(v)} r={3} fill={s.color}><title>{`${labels[i]}: ${v}`}</title></circle>)}
             </g>
           ))
         : labels.map((l, i) => series.map((s, k) => {
             const v = s.values[i] ?? 0;
             return (
-              <rect key={`${i}-${k}`} x={M.l + slot * i + slot * 0.15 + k * bw} y={Math.min(y(v), y(0))}
-                width={bw} height={Math.abs(y(0) - y(v))} fill={s.color} rx={2}>
+              <rect key={`${i}-${k}`} x={ml + vslot * i + vslot * 0.15 + k * vbw} y={Math.min(y(v), y(0))}
+                width={vbw} height={Math.abs(y(0) - y(v))} fill={s.color} rx={2}>
                 <title>{`${l} · ${s.name}: ${v}`}</title>
               </rect>
             );
           }))}
       {labels.map((l, i) => (
-        <text key={l + i} x={M.l + slot * i + slot / 2} y={H - M.b + 14} textAnchor="middle">
-          {n > 8 && i % 2 ? "" : l.slice(0, 6)}
+        <text key={l + i} x={ml + vslot * i + vslot / 2} y={H - M.b + 14} textAnchor="middle">
+          {n > 8 && i % 2 ? "" : l.length > maxChars ? l.slice(0, maxChars - 1) + "…" : l}
+          <title>{l}</title>
         </text>
       ))}
     </g>

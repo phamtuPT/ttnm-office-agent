@@ -33,3 +33,32 @@ def test_import_replace_disable_and_delete():
         finally:
             client.delete(url)
         assert all(s["name"] != "bien-ban" for s in client.get("/api/skills/manage").json())
+
+
+def test_builtin_office_catalog_and_kind_filter():
+    with TestClient(app) as client:
+        items = client.get("/api/skills").json()
+        names = {s["name"] for s in items}
+        expected = {
+            "ra-soat-van-ban", "business-report", "meeting-minutes", "contract-drafter",
+            "sop-writer", "weekly-report", "data-analyst", "data-cleaning",
+            "kpi-dashboard", "budget-planner", "expense-report", "slide-planner",
+            "executive-deck", "course-slides",
+        }
+        assert expected <= names
+        by_name = {s["name"]: s for s in items}
+        assert by_name["data-analyst"]["kinds"] == ["xlsx"]
+        assert by_name["slide-planner"]["kinds"] == ["pptx"]
+        assert by_name["business-report"]["title"] == "Báo cáo kinh doanh"
+        assert client.delete("/api/skills/data-analyst").status_code == 409
+
+    loaded = [skills.parse_skill(
+        (skills.BUILTIN_DIR / n / "SKILL.md").read_text(encoding="utf-8")
+    ) for n in ("business-report", "data-analyst", "slide-planner")]
+    choose = AsyncMock(return_value="data-analyst")
+    picked = asyncio.run(skills.auto_select(loaded, "Phân tích bảng này", choose, active_kind="xlsx"))
+    assert picked is not None and picked.name == "data-analyst"
+    classifier_prompt = choose.await_args.args[0]
+    assert "data-analyst" in classifier_prompt
+    assert "business-report" not in classifier_prompt
+    assert "slide-planner" not in classifier_prompt

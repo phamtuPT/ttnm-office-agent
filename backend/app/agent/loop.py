@@ -9,6 +9,17 @@ from dataclasses import dataclass, field
 from typing import Awaitable, Callable
 
 from ..llm.base import LLMProvider
+
+_UNTRUSTED_READ_TOOLS = {
+    "word_inspect",
+    "excel_inspect",
+    "excel_read_range",
+    "pptx_inspect",
+    "ocr_image",
+    "compare_files",
+    "compare_versions",
+    "workspace_compare_versions",
+}
 from ..privacy.pii import Anonymizer
 from ..tools.executor import ToolExecutor, ToolResult
 from ..tools.registry import declarations
@@ -123,7 +134,9 @@ async def run_turn(*, provider: LLMProvider, executor: ToolExecutor, history: li
                     known = {**source, "id": f"S{len(sources) + 1}"}
                     sources[key] = known
                 codes.append({"id": known["id"], **target})
-            model_result = {**shown, "sources": codes} if codes else shown
+            model_result = {**shown, "sources": codes} if codes else dict(shown)
+            if r.ok and call.name in _UNTRUSTED_READ_TOOLS:
+                model_result["_untrusted_document_data"] = True
             results.append((call, pii.mask(model_result) if pii else model_result, r.images))
 
         tool_raw = provider.tool_results_message(results)

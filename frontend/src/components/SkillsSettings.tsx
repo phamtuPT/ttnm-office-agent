@@ -2,11 +2,14 @@ import { useLocale } from "../locale";
 import { Upload } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api, EXTENSIONS_CHANGED } from "../api";
-import type { ManagedSkill } from "../types";
+import type { FileKind, ManagedSkill } from "../types";
+
+const KIND_SHORT: Record<FileKind, string> = { docx: "Word", xlsx: "Excel", pptx: "PPT" };
 
 export function SkillsSettings() {
   const { t: tr } = useLocale();
   const [skills, setSkills] = useState<ManagedSkill[]>([]);
+  const [filter, setFilter] = useState("");
   const [content, setContent] = useState("");
   const [filename, setFilename] = useState("");
   const picker = useRef<HTMLInputElement>(null);
@@ -28,6 +31,15 @@ export function SkillsSettings() {
       setBusy(false);
     }
   };
+
+  const titleOf = (s: ManagedSkill) => s.title || (s.name === "ra-soat-van-ban" ? tr("Rà soát văn bản") : s.name);
+  const q = filter.trim().toLowerCase();
+  const shown = q
+    ? skills.filter((s) =>
+      s.name.toLowerCase().includes(q)
+      || titleOf(s).toLowerCase().includes(q)
+      || s.description.toLowerCase().includes(q))
+    : skills;
 
   return <div className="form">
     {error && <p role="alert">{error}</p>}
@@ -59,8 +71,16 @@ export function SkillsSettings() {
         setFilename("");
       })}>{tr("Lưu Skill")}</button>
     </>}
-    {skills.map((skill) => <details key={skill.name}>
-      <summary>{skill.name === "ra-soat-van-ban" ? tr("Rà soát văn bản") : skill.name} · {skill.enabled ? tr("Đang bật") : tr("Đã tắt")}</summary>
+    {skills.length > 3 && (
+      <input type="search" value={filter} onChange={(e) => setFilter(e.target.value)}
+        placeholder={tr("Tìm skill…")} aria-label={tr("Tìm skill…")} />
+    )}
+    {shown.map((skill) => <details key={skill.name}>
+      <summary>
+        <span>{titleOf(skill)}</span>
+        {skill.kinds?.map((k) => <span key={k} className={`pill skill-kind-pill ${k}`}>{KIND_SHORT[k]}</span>)}
+        <span className="hint">· {skill.enabled ? tr("Đang bật") : tr("Đã tắt")}</span>
+      </summary>
       <p>{skill.description}</p>
       <pre className="extension-preview">{skill.content}</pre>
       <button className="btn" disabled={busy} onClick={() => update(() => api.toggleSkill(skill.name, !skill.enabled))}>

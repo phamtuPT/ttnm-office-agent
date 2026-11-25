@@ -1,6 +1,6 @@
 """Ẩn danh thông tin cá nhân trước khi gửi cho LLM trên đám mây — thuật toán tất định, KHÔNG đi qua LLM.
 
-Email, URL, số thẻ (kiểm tra Luhn), số điện thoại Việt Nam được thay bằng nhãn ⟦EMAIL_1⟧, ⟦PHONE_2⟧...
+Email, URL, số thẻ (kiểm tra Luhn), CCCD 12 số, mã số thuế và số điện thoại Việt Nam được thay bằng nhãn ⟦EMAIL_1⟧, ⟦PHONE_2⟧...
 Cùng một giá trị luôn nhận cùng một nhãn trong một phiên. Khi LLM gọi tool với nhãn (ví dụ ghi ⟦EMAIL_1⟧
 vào ô), nhãn được đổi lại thành giá trị thật trước khi ghi tệp, nên tệp kết quả vẫn đúng.
 Giới hạn: không che được chữ trong ảnh.
@@ -10,6 +10,8 @@ import re
 _PATTERNS = [
     ("URL", re.compile(r"\bhttps?://[^\s<>\"']+|\bwww\.[^\s<>\"']+", re.I)),
     ("EMAIL", re.compile(r"\b[\w.+-]+@[\w-]+(?:\.[\w-]+)+\b")),
+    ("TAX", re.compile(r"(\b(?:MST|Mã số thuế|M\.S\.T)[\s:.]{1,4})(\d{10}(?:-\d{3})?)(?!\d)", re.I)),
+    ("CCCD", re.compile(r"(?<!\d)0\d{11}(?!\d)")),
     ("CARD", re.compile(r"(?<!\d)(?:\d[ -]?){12,18}\d(?!\d)")),
     ("PHONE", re.compile(r"(?<![\w+])(?:\+84|0)(?:[ .-]?\d){8,10}(?!\d)")),
 ]
@@ -44,6 +46,8 @@ class Anonymizer:
     def mask_text(self, text: str) -> str:
         for kind, pattern in _PATTERNS:
             def repl(m: re.Match) -> str:
+                if kind == "TAX":
+                    return m.group(1) + self._tag(kind, m.group(2))
                 value = m.group(0)
                 if kind == "CARD" and not _luhn(re.sub(r"\D", "", value)):
                     return value

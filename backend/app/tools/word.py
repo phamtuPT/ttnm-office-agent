@@ -417,6 +417,30 @@ class CommentArgs(BaseModel):
     items: list[CommentItem] = Field(description="Các nhận xét — gộp TẤT CẢ nhận xét vào một lần gọi")
 
 
+def _lift_comment_markup(p) -> None:
+    """Đưa các thẻ comment ra ngoài <w:del>/<w:ins> để Track Changes giữ cấu trúc hợp lệ."""
+    rev_tags = {qn("w:del"), qn("w:ins")}
+    for el in list(p._p.iter(qn("w:commentRangeStart"))):
+        parent = el.getparent()
+        if parent is not None and parent.tag in rev_tags:
+            parent.addprevious(el)
+    for rev in list(p._p):
+        if rev.tag not in rev_tags:
+            continue
+        trailing = [
+            child for child in list(rev)
+            if child.tag == qn("w:commentRangeEnd")
+            or (child.tag == qn("w:r") and child.find(qn("w:commentReference")) is not None)
+        ]
+        if not trailing:
+            continue
+        nxt = rev.getnext()
+        anchor = nxt if (rev.tag == qn("w:del") and nxt is not None and nxt.tag == qn("w:ins")) else rev
+        for node in trailing:
+            anchor.addnext(node)
+            anchor = node
+
+
 @tool("word_add_comment", "Thêm Comment (nhận xét bên lề) vào các đoạn — dùng khi rà soát tài liệu. "
       "Đoạn vừa được đề xuất sửa vẫn nhận xét được.", CommentArgs, kind="docx", writes=True)
 def word_add_comment(args: CommentArgs, ctx: ToolCtx) -> dict:
@@ -428,10 +452,11 @@ def word_add_comment(args: CommentArgs, ctx: ToolCtx) -> dict:
     for it in args.items:
         p = _paragraph(doc, it.index)
         # Gồm cả run nằm trong <w:ins>/<w:del> của Track Changes (p.runs bỏ qua chúng)
-        runs = [Run(r, p) for r in p._p.iter(qn("w:r"))]
+        runs = [Run(r, p) for r in p._p.iter(qn("w:r")) if r.find(qn("w:commentReference")) is None]
         if not runs:
             raise ToolError(f"Đoạn {it.index} trống, không gắn nhận xét được")
         doc.add_comment(runs, text=it.comment, author=AUTHOR, initials="AI")
+        _lift_comment_markup(p)
     doc.save(ctx.path)
     return {"commented": [it.index for it in args.items]}
 
@@ -475,7 +500,7 @@ def _suggest(doc, index: int, text: str) -> None:
     if has_equations(p) or omml.has_math(text):
         raise ToolError(f"Đoạn {index} có công thức toán — Track Changes không áp dụng cho công thức; "
                         "dùng word_add_comment để góp ý, hoặc word_replace_paragraph nếu người dùng muốn sửa thẳng")
-    runs = list(p.runs)
+    runs = [r for r in p.runs if r._r.find(qn("w:commentReference")) is None]
     if not runs:
         raise ToolError(f"Đoạn {index} trống — dùng word_replace_paragraph thay vì đề xuất sửa")
     base = 9000 + index * 10
@@ -536,6 +561,15 @@ def resolve_suggestion(deleted, inserted, accept: bool) -> None:
         kept.addprevious(run)
     for node in (deleted, inserted):
         node.getparent().remove(node)
+
+
+def document_comments(doc: Document) -> list[dict]:
+    """Trích xuất danh sách nhận xét hiện có trong tài liệu Word."""
+    from docx.opc.constants import RELATIONSHIP_TYPE as RT
+
+    if not any(rel.reltype == RT.COMMENTS for rel in doc.part.rels.values()):
+        return []
+    return [{"id": str(c.comment_id), "author": c.author or "", "text": c.text} for c in doc.comments]
 
 
 class CopyStyleArgs(BaseModel):

@@ -36,6 +36,7 @@ export function WorkspacePermissionsPage({ bar, workspace, missing, onConnected,
             {workspace && connected && <button className="btn solid" disabled={!ready}
               onClick={() => navigate({ page: "workspace-home", id: workspace.id })}>{tr("Quay lại workspace")}</button>}
           </div>
+          {workspace && connected && <p className="muted">{tr("Chọn quyền mà trợ lý AI được phép thực hiện trên thư mục và tệp trong workspace này. Thay đổi được lưu tự động.")}</p>}
           {!workspace && <p className="muted">{missing ? tr("Không tìm thấy workspace này.")
             : tr("Bấm dấu + trên thanh tab để mở thư mục trên máy.")}</p>}
           {workspace && !connected && (error ? <>

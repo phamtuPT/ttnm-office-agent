@@ -49,7 +49,7 @@ export function WordReview({ fileId, reloadKey, onEdited, onLocate, onError, wor
     <h2 id="word-review-title" ref={heading} tabIndex={-1}>{tr("Đề xuất sửa")}</h2>
     {error && <p role="alert">{error}</p>}
     {!review && !error && <p role="status">{tr("Đang tải đề xuất…")}</p>}
-    {review?.suggestions.length === 0 && <p>{tr("Không có đề xuất đang chờ duyệt.")}</p>}
+    {review && review.suggestions.length === 0 && <p>{tr("Không có đề xuất đang chờ duyệt.")}</p>}
     {review?.suggestions.map((item) => <article key={item.id}>
       <button type="button" className="btn" onClick={() => onLocate(item.paragraph, review.revision)}>{tr("Đến đoạn")} {item.paragraph + 1}</button>
       <div className="review-comparison">
@@ -61,5 +61,12 @@ export function WordReview({ fileId, reloadKey, onEdited, onLocate, onError, wor
         <button type="button" className="btn solid" disabled={busy} onClick={() => decide(item.id, "accept")}>{tr("Chấp nhận")}</button>
       </div>
     </article>)}
+    {!!review?.comments?.length && <div className="review-comments">
+      <h3>{tr("Nhận xét")}</h3>
+      {review.comments.map((comment) => <article key={comment.id}>
+        {comment.author && <b>{comment.author}</b>}
+        <p>{comment.text}</p>
+      </article>)}
+    </div>}
   </section>;
 }

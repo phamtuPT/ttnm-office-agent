@@ -314,13 +314,68 @@ def delete_session(session_id: str, db: Session = Depends(get_db), user: User | 
 
 @router.get("/{session_id}/messages")
 def list_messages(session_id: str, request: Request, db: Session = Depends(get_db), user: User | None = Depends(current_user)):
-    """Lịch sử để hiển thị: chỉ tin nhắn có chữ của người dùng và model."""
+    """Lịch sử để hiển thị: tin nhắn chữ, nhật ký bước công cụ theo lượt và trạng thái hoàn tác lượt gần nhất."""
     s = get_session_or_404(db, session_id, user)
     if s.workspace_id:
         require_local(request)
-    return [{"id": m.id, "role": m.role, "text": m.text, "turn_id": m.turn_id, "created_at": iso(m.created_at),
-             "sources": m.sources or []}
-            for m in s.messages if m.role in ("user", "model") and m.text]
+    logs = (
+        db.query(ToolCallLog)
+        .filter_by(session_id=session_id)
+        .order_by(ToolCallLog.created_at, ToolCallLog.id)
+        .all()
+    )
+    tools_by_turn: dict[str, list[dict]] = {}
+    for row in logs:
+        if not row.turn_id:
+            continue
+        tools_by_turn.setdefault(row.turn_id, []).append({
+            "id": row.id,
+            "name": row.name,
+            "args": row.args or {},
+            "ok": bool(row.ok),
+            "result": row.result or {},
+        })
+
+    can_undo_turn_id: str | None = None
+    if s.workspace_id:
+        if s.workspace_id in ROOTS:
+            can_undo_turn_id = WorkspaceAccess(s.workspace_id, owner=True).can_undo_turn(db, session_id)
+    else:
+        latest_version = (
+            db.query(FileVersion)
+            .join(File, FileVersion.file_id == File.id)
+            .filter(
+                File.session_id == session_id,
+                FileVersion.turn_id.isnot(None),
+                FileVersion.source != "upload",
+                FileVersion.number == File.current_version,
+            )
+            .order_by(FileVersion.created_at.desc())
+            .first()
+        )
+        if latest_version and any(v.number < latest_version.number for v in latest_version.file.versions):
+            can_undo_turn_id = latest_version.turn_id
+
+    visible = [m for m in s.messages if m.role in ("user", "model") and m.text]
+    last_model_idx: dict[str, int] = {}
+    for idx, m in enumerate(visible):
+        if m.role == "model" and m.turn_id:
+            last_model_idx[m.turn_id] = idx
+
+    out = []
+    for idx, m in enumerate(visible):
+        is_last_model = m.role == "model" and bool(m.turn_id) and last_model_idx.get(m.turn_id) == idx
+        out.append({
+            "id": m.id,
+            "role": m.role,
+            "text": m.text,
+            "turn_id": m.turn_id,
+            "created_at": iso(m.created_at),
+            "sources": m.sources or [],
+            "tools": tools_by_turn.get(m.turn_id, []) if is_last_model and m.turn_id else [],
+            "can_undo": bool(is_last_model and m.turn_id and m.turn_id == can_undo_turn_id),
+        })
+    return out
 
 
 @router.post("/{session_id}/undo-last")

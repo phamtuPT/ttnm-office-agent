@@ -26,7 +26,7 @@ class Settings(BaseSettings):
     openai_model: str = ""
     ollama_model: str = ""
 
-    pii_masking: bool = False
+    pii_masking: bool = True
 
     max_steps: int = 10
     tool_timeout_s: float = 60

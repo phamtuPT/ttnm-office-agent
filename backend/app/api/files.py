@@ -18,7 +18,7 @@ from ..preview import render, thumbnail
 from ..tools.executor import ToolExecutor
 from ..tools.excel import typed_cell_value
 from ..tools.registry import REGISTRY, ToolCtx, ToolError
-from ..tools.word import document_equations, resolve_suggestion, reviewable_suggestions
+from ..tools.word import document_comments, document_equations, resolve_suggestion, reviewable_suggestions
 from ..versioning import store
 from ..workspaces import manual, service
 from ..auth import current_user
@@ -178,8 +178,12 @@ def _word_review(f: File):
 
 @router.get("/files/{file_id}/suggestions")
 def list_suggestions(file_id: str, db: Session = Depends(get_db), user: User | None = Depends(current_user)):
-    revision, _, pairs = _word_review(get_file_or_404(db, file_id, user))
-    return {"revision": revision, "suggestions": [item for item, _, _ in pairs.values()]}
+    revision, doc, pairs = _word_review(get_file_or_404(db, file_id, user))
+    return {
+        "revision": revision,
+        "suggestions": [item for item, _, _ in pairs.values()],
+        "comments": document_comments(doc),
+    }
 
 
 class ReviewDecision(BaseModel):

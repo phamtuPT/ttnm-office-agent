@@ -96,6 +96,12 @@ export function WorkspacePermissionDropdown({ id, path, directory, onSaved, onEr
   const [policy, setPolicy] = useState<WorkspacePolicy | null>(null);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
+  const [savedNotice, setSavedNotice] = useState(false);
+  const savedTimer = useRef<number | null>(null);
+
+  useEffect(() => () => {
+    if (savedTimer.current !== null) window.clearTimeout(savedTimer.current);
+  }, []);
 
   useEffect(() => {
     if (!open) return;
@@ -121,9 +127,16 @@ export function WorkspacePermissionDropdown({ id, path, directory, onSaved, onEr
     if (!policy || saving) return;
     const denied = allowed ? policy.denied.filter((value) => value !== right) : [...policy.denied, right];
     setSaving(true);
+    setSavedNotice(false);
+    if (savedTimer.current !== null) {
+      window.clearTimeout(savedTimer.current);
+      savedTimer.current = null;
+    }
     try {
       await api.setWorkspaceRule(id, path, denied, directory);
       setPolicy({ ...policy, denied });
+      setSavedNotice(true);
+      savedTimer.current = window.setTimeout(() => setSavedNotice(false), 2000);
       onSaved();
     } catch (cause) {
       onError((cause as Error).message);
@@ -160,6 +173,7 @@ export function WorkspacePermissionDropdown({ id, path, directory, onSaved, onEr
       {!!policy?.inherited_denied.some((right) => directory || right !== "create") &&
         <p className="hint">{t("Quyền bị thư mục cha chặn không thể bật ở đây.")}</p>}
       {error && <p role="alert">{error}</p>}
+      {savedNotice && !error && <p className="hint" role="status">{t("Đã lưu")}</p>}
       {!policy && !error && <p className="hint" role="status">{t("Đang tải…")}</p>}
     </div>}
   </div>;

@@ -43,12 +43,13 @@ def _split_run(run, pattern, style_fn, new_run) -> int:
         return 0
     pieces.append((text[last:], False))
     pieces = [p for p in pieces if p[0]]
+    template = copy.deepcopy(run._r)
     run.text = pieces[0][0]
     if pieces[0][1]:
         style_fn(run)
     anchor = run
     for txt, hit in pieces[1:]:
-        r = new_run(anchor, txt)
+        r = new_run(anchor, template, txt)
         if hit:
             style_fn(r)
         anchor = r
@@ -70,8 +71,8 @@ def _docx(args: KeywordArgs, ctx: ToolCtx, pattern) -> int:
         if args.size_pt:
             r.font.size = DocxPt(args.size_pt)
 
-    def new_run(anchor, txt):
-        el = copy.deepcopy(anchor._r)
+    def new_run(anchor, template, txt):
+        el = copy.deepcopy(template)
         anchor._r.addnext(el)
         r = Run(el, anchor._parent)
         r.text = txt
@@ -98,8 +99,8 @@ def _pptx(args: KeywordArgs, ctx: ToolCtx, pattern) -> int:
         if args.size_pt:
             r.font.size = PptxPt(args.size_pt)
 
-    def new_run(anchor, txt):
-        el = copy.deepcopy(anchor._r)
+    def new_run(anchor, template, txt):
+        el = copy.deepcopy(template)
         anchor._r.addnext(el)
         from pptx.text.text import _Run
         r = _Run(el, anchor._parent)

@@ -1,13 +1,14 @@
 import { useLocale } from "../locale";
 import type { ConfirmRequest } from "../types";
 import { TOOL_LABELS } from "../types";
+import { PythonCode } from "./PythonCode";
 
 /** Hỏi trước thao tác phá huỷ (xoá sheet/slide) hoặc chạy mã phân tích (người dùng đọc được mã trước khi chạy). */
 export function ConfirmDialog({ req, onAnswer }: { req: ConfirmRequest; onAnswer: (ok: boolean) => void }) {
   const { t: tr } = useLocale();
   const isCode = req.tool === "run_python";
   const deletesFile = req.tool === "workspace_delete_file";
-  const { code, ...rest } = req.args as { code?: string };
+  const { code, files, ...rest } = req.args as { code?: string; files?: string[] };
   return (
     <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
       <div className={`modal ${isCode ? "wide" : ""}`}>
@@ -23,8 +24,11 @@ export function ConfirmDialog({ req, onAnswer }: { req: ConfirmRequest; onAnswer
             {tr("Trợ lý muốn thực hiện {0}. Bạn vẫn có thể hoàn tác sau đó.", tr(TOOL_LABELS[req.tool] ?? req.tool))}
           </p>
         )}
-        {isCode && <pre>{code}</pre>}
-        {!deletesFile && <pre>{JSON.stringify(isCode ? rest : req.args, null, 2)}</pre>}
+        {isCode && <PythonCode code={code ?? ""} />}
+        {isCode && Array.isArray(files) && files.length > 0 && (
+          <p className="confirm-files"><b>{tr("Tệp cấp bản sao cho sandbox:")}</b> <code>{files.join(", ")}</code></p>
+        )}
+        {!deletesFile && (!isCode || Object.keys(rest).length > 0) && <pre>{JSON.stringify(isCode ? rest : req.args, null, 2)}</pre>}
         <div className="modal-actions">
           <button className="btn" onClick={() => onAnswer(false)} autoFocus={deletesFile}>{tr("Từ chối")}</button>
           <button className={`btn ${isCode ? "primary" : "danger"}`} onClick={() => onAnswer(true)} autoFocus={!deletesFile}>

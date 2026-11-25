@@ -1,8 +1,9 @@
 import { useLocale } from "../locale";
-import { BookOpen, ClipboardCheck, Cpu, FolderOpen, LogOut, Palette, Plus, Settings, SlidersHorizontal, UserRound, X } from "lucide-react";
+import { BookOpen, ClipboardCheck, Cpu, FolderOpen, LogOut, Moon, Palette, Plus, Settings, ShieldCheck, SlidersHorizontal, Sun, UserRound, X } from "lucide-react";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { closeTab, useOpenTabs } from "../openTabs";
 import { navigate } from "../router";
+import type { Theme } from "../theme";
 import type { AppSettings, AuthUser, LocalWorkspace } from "../types";
 import { FileKindIcon, Logo } from "./icons";
 import type { SettingsSection } from "./SettingsDialog";
@@ -13,6 +14,8 @@ const PROVIDER_LABEL: Record<string, string> = { gemini: "Gemini", openai: "Open
 export interface BarProps {
   settings: AppSettings | null;
   onOpenSettings: (section?: SettingsSection | PreferencesSection) => void;
+  theme?: Theme;
+  onToggleTheme?: () => void;
   manageExtensions?: boolean;
   workspaceEnabled?: boolean;
   workspaces?: LocalWorkspace[];
@@ -122,6 +125,17 @@ export function TopBar({ bar, activeId, right, connected = true, workspaceId }: 
           <button onClick={bar.onLogout} aria-label={tr("Đăng xuất")} title={tr("Đăng xuất")}><LogOut size={15} aria-hidden /></button>
         </span>
       )}
+      {bar.onToggleTheme && (
+        <button
+          type="button"
+          className="btn icon ghost"
+          onClick={bar.onToggleTheme}
+          aria-label={tr(bar.theme === "dark" ? "Chuyển giao diện sáng" : "Chuyển giao diện tối")}
+          title={tr(bar.theme === "dark" ? "Chuyển giao diện sáng" : "Chuyển giao diện tối")}
+        >
+          {bar.theme === "dark" ? <Sun size={16} aria-hidden /> : <Moon size={16} aria-hidden />}
+        </button>
+      )}
       <div className="toolbar-settings" ref={settingsRef}>
         <button type="button" className="btn" title={tr("Cài đặt")} aria-label={tr("Cài đặt")} ref={settingsButton}
           aria-expanded={settingsOpen} aria-controls={settingsId} onClick={() => setSettingsOpen((open) => !open)}>
@@ -136,6 +150,9 @@ export function TopBar({ bar, activeId, right, connected = true, workspaceId }: 
           </button>
           <button type="button" onClick={() => openPreferences("appearance")}>
             <Palette size={16} aria-hidden /> {tr("Giao diện")}
+          </button>
+          <button type="button" onClick={() => { setSettingsOpen(false); bar.onOpenSettings("models"); }}>
+            <ShieldCheck size={16} aria-hidden /> {tr("Bảo mật & Mô hình AI")}
           </button>
           {bar.manageExtensions && <>
             <button type="button" onClick={() => { setSettingsOpen(false); bar.onOpenSettings("skills"); }}>

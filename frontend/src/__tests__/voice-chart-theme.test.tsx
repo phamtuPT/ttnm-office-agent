@@ -107,3 +107,109 @@ describe("loadTheme", () => {
     expect(["dark", "light"]).toContain(loadTheme());
   });
 });
+
+describe("ChartView và loadLocale", () => {
+  it("mặc định tiếng Việt khi chưa lưu tùy chọn ngôn ngữ", async () => {
+    localStorage.clear();
+    const { loadLocale } = await import("../locale");
+    expect(loadLocale()).toBe("vi");
+    localStorage.setItem("office-agent:language", JSON.stringify("en"));
+    expect(loadLocale()).toBe("en");
+  });
+
+  it("hiển thị loại biểu đồ tiếng Việt, chừa lề trái đủ rộng cho số hàng triệu và giữ tooltip đầy đủ", async () => {
+    const wb = XLSX.utils.book_new();
+    const ws = XLSX.utils.aoa_to_sheet([
+      ["Mặt hàng", "Thành tiền"],
+      ["Nồi chiên không dầu", 490000],
+      ["Máy xay sinh tố", 9450000],
+    ]);
+    XLSX.utils.book_append_sheet(wb, ws, "Hóa đơn");
+    const { ChartView } = await import("../components/ChartView");
+    const { LocaleContext } = await import("../locale");
+    const { container } = render(
+      <LocaleContext.Provider value="vi">
+        <ChartView
+          chart={{
+            type: "column",
+            title: "So sánh thành tiền",
+            anchor: "F5",
+            series: [{ name: "B1", values: "B2:B3", categories: "A2:A3" }],
+          }}
+          wb={wb}
+          sheet="Hóa đơn"
+        />
+      </LocaleContext.Provider>,
+    );
+    expect(container.querySelector("h4")?.textContent).toContain("cột · F5");
+    const tick = [...container.querySelectorAll("svg text")].find((el) => el.textContent?.includes("9.450.000"));
+    expect(Number(tick?.getAttribute("x"))).toBeGreaterThanOrEqual(50);
+    const titles = [...container.querySelectorAll("svg text title")].map((el) => el.textContent);
+    expect(titles).toContain("Nồi chiên không dầu");
+  });
+});
+
+describe("SlideViewer và ConfirmDialog", () => {
+  it("không tự khóa slide 1 khi mở bài mới và hiển thị Ghi chú thuyết trình", async () => {
+    const { SlideViewer } = await import("../components/SlideViewer");
+    const onSlide = vi.fn();
+    render(
+      <SlideViewer
+        slides={[
+          { index: 0, id: 101, shapes: [{ text: "Mở đầu" }], notes: "Chào hội đồng" },
+          { index: 1, id: 102, shapes: [{ text: "Nội dung" }], notes: "Trình bày chính" },
+        ]}
+        onSlide={onSlide}
+      />,
+    );
+    expect(onSlide).not.toHaveBeenCalled();
+    expect(screen.getByText("Chào hội đồng")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Slide tiếp" }));
+    expect(onSlide).toHaveBeenCalledWith(1);
+    expect(screen.getByText("Trình bày chính")).toBeTruthy();
+  });
+
+  it("hiện danh sách tệp sandbox có nhãn rõ ràng trong ConfirmDialog cho run_python", async () => {
+    const { ConfirmDialog } = await import("../components/ConfirmDialog");
+    render(
+      <ConfirmDialog
+        req={{ id: "r1", tool: "run_python", args: { code: "print(1)", files: ["a.xlsx", "b.csv"] } }}
+        onAnswer={() => {}}
+      />,
+    );
+    expect(screen.getByText(/Tệp cấp bản sao cho sandbox:/)).toBeTruthy();
+    expect(screen.getByText("a.xlsx, b.csv")).toBeTruthy();
+    expect(screen.queryByText(/"files":/)).toBeNull();
+  });
+
+  it("tô sáng cú pháp Python trong ConfirmDialog và nút chuyển giao diện nhanh trên TopBar", async () => {
+    const { ConfirmDialog } = await import("../components/ConfirmDialog");
+    const { container } = render(
+      <ConfirmDialog
+        req={{ id: "r2", tool: "run_python", args: { code: "import math\n# tinh\nprint('ok', 42)", files: [] } }}
+        onAnswer={() => {}}
+      />,
+    );
+    expect(container.querySelector(".py-kw")?.textContent).toBe("import");
+    expect(container.querySelector(".py-comment")?.textContent).toBe("# tinh");
+    expect(container.querySelector(".py-builtin")?.textContent).toBe("print");
+    expect(container.querySelector(".py-string")?.textContent).toBe("'ok'");
+    expect(container.querySelector(".py-number")?.textContent).toBe("42");
+
+    const { TopBar } = await import("../components/TopBar");
+    const onToggleTheme = vi.fn();
+    render(
+      <TopBar
+        bar={{
+          settings: null,
+          onOpenSettings: () => {},
+          theme: "light",
+          onToggleTheme,
+        }}
+        activeId={null}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Chuyển giao diện tối" }));
+    expect(onToggleTheme).toHaveBeenCalledOnce();
+  });
+});

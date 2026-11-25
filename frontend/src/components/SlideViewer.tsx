@@ -1,12 +1,13 @@
 import { Plus } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useLocale } from "../locale";
 
-export function SlideViewer({ slides, initialIndex = 0, onSlide, onAdd, busy, imageUrl, changed, renderCanvas }: {
-  slides: { index: number; id?: number; shapes: { text?: string }[] }[];
+export function SlideViewer({ slides, initialIndex = 0, onSlide, onAdd, onSaveNotes, busy, imageUrl, changed, renderCanvas }: {
+  slides: { index: number; id?: number; shapes: { text?: string }[]; notes?: string }[];
   initialIndex?: number;
   onSlide: (index: number) => void;
   onAdd?: () => Promise<number>;
+  onSaveNotes?: (slideId: number, notes: string) => Promise<void>;
   busy?: boolean;
   imageUrl?: (index: number) => string;
   changed?: number[];
@@ -14,25 +15,43 @@ export function SlideViewer({ slides, initialIndex = 0, onSlide, onAdd, busy, im
 }) {
   const [active, setActive] = useState(initialIndex);
   const [adding, setAdding] = useState(false);
+  const [savingNotes, setSavingNotes] = useState(false);
+  const [noteState, setNoteState] = useState<{ key: string; text: string } | null>(null);
   const [error, setError] = useState("");
   const { t: tr } = useLocale();
-  const current = Math.min(active, slides.length - 1);
+  const current = Math.min(active, Math.max(slides.length - 1, 0));
   const slide = slides[current];
-  const slideIndex = slide?.index;
-  useEffect(() => {
-    if (slideIndex !== undefined) onSlide(slideIndex);
-  }, [slideIndex, onSlide]);
+  const slideKey = `${slide?.index ?? -1}:${slide?.notes ?? ""}`;
+  const noteValue = noteState?.key === slideKey ? noteState.text : (slide?.notes ?? "");
   const navigate = (position: number) => {
     setActive(position);
-    if (position === current && slideIndex !== undefined) onSlide(slideIndex);
+    setNoteState(null);
+    const target = slides[position];
+    if (target) onSlide(target.index);
   };
   const add = async () => {
     if (!onAdd || adding || busy) return;
     setAdding(true);
     setError("");
-    try { setActive(await onAdd()); }
-    catch (e) { setError((e as Error).message); }
+    try {
+      const next = await onAdd();
+      setActive(next);
+      setNoteState(null);
+      onSlide(next);
+    } catch (e) { setError((e as Error).message); }
     finally { setAdding(false); }
+  };
+  const commitNotes = async () => {
+    if (!onSaveNotes || slide?.id === undefined || savingNotes) return;
+    const baseline = slide.notes ?? "";
+    if (noteValue === baseline) return;
+    setSavingNotes(true);
+    setError("");
+    try {
+      await onSaveNotes(slide.id, noteValue);
+      setNoteState(null);
+    } catch (e) { setError((e as Error).message); }
+    finally { setSavingNotes(false); }
   };
 
   return <div className="slide-viewer">
@@ -58,7 +77,19 @@ export function SlideViewer({ slides, initialIndex = 0, onSlide, onAdd, busy, im
       {renderCanvas && slide.id !== undefined ? renderCanvas(slide, imageUrl?.(slide.index)) : <div className="slide-canvas">
         {imageUrl ? <img src={imageUrl(slide.index)} alt={tr("Slide {0}", slide.index + 1)} />
           : slide.shapes.map((shape, i) => <p key={i}>{shape.text}</p>)}
-      </div>}</>}
+      </div>}
+      <section className="slide-notes" aria-label={tr("Ghi chú thuyết trình")}>
+        <label className="slide-notes-label" htmlFor="slide-notes-input">{tr("Ghi chú thuyết trình")}</label>
+        {onSaveNotes && slide.id !== undefined ? (
+          <textarea id="slide-notes-input" rows={3} maxLength={32767} readOnly={savingNotes || busy}
+            placeholder={tr("Chưa có ghi chú thuyết trình.")}
+            value={noteValue}
+            onChange={(e) => setNoteState({ key: slideKey, text: e.target.value })}
+            onBlur={() => void commitNotes()} />
+        ) : (
+          <p className="muted">{slide.notes || tr("Chưa có ghi chú thuyết trình.")}</p>
+        )}
+      </section></>}
     </div>
   </div>;
 }

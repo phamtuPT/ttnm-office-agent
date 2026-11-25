@@ -167,7 +167,15 @@ export const api = {
     if (!res.ok) throw new Error(`Không xoá được phiên (lỗi ${res.status})`);
   },
   messages: (sid: string) =>
-    request<{ id: string; role: "user" | "model"; text: string; sources?: Source[] }[]>(`/api/sessions/${sid}/messages`),
+    request<{
+      id: string;
+      role: "user" | "model";
+      text: string;
+      turn_id?: string | null;
+      sources?: Source[];
+      tools?: { id: string; name: string; args: Record<string, unknown>; ok: boolean; result?: Record<string, unknown> }[];
+      can_undo?: boolean;
+    }[]>(`/api/sessions/${sid}/messages`),
   undoLastRequest: (sid: string) => request<OfficeFile[]>(`/api/sessions/${sid}/undo-last`, { method: "POST" }),
   listFiles: (sid: string) => request<OfficeFile[]>(`/api/sessions/${sid}/files`),
   uploadFile: (sid: string, file: File) => {

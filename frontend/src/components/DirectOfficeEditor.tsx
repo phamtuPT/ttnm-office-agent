@@ -30,13 +30,14 @@ export function DirectOfficeEditor({ path, revision, workspaceId, reload, slideI
   const saving = useRef(false);
   const [error, setError] = useState("");
   const slide = slideId !== undefined;
+  const draftReload = workspaceId ? 0 : reload;
   useEffect(() => {
     let active = true;
     api.canvas(path, workspaceId && revision ? { id: workspaceId, revision } : undefined, slideId)
-      .then((next) => { if (active) setCanvas(next); })
+      .then((next) => { if (active) { setCanvas(next); setError(""); } })
       .catch((e: Error) => { if (active) setError(e.message); });
     return () => { active = false; };
-  }, [path, workspaceId, revision, reload, slideId]);
+  }, [path, workspaceId, revision, draftReload, slideId]);
 
   const focusField = ({ id, offset }: Caret) => {
     const input = page.current?.querySelector<HTMLTextAreaElement>(`[data-office-field="${id}"]`);

@@ -21,6 +21,7 @@ export function useChatSocket(sessionId: string | null, handlers: Handlers) {
   const [connected, setConnected] = useState(false);
   const [confirm, setConfirm] = useState<ConfirmRequest | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
+  const turnModifiedRef = useRef(false);
   const h = useRef(handlers);
   h.current = handlers;
 
@@ -33,9 +34,34 @@ export function useChatSocket(sessionId: string | null, handlers: Handlers) {
     setConnected(false);
     setBusy(false);
     setConfirm(null);
-    api.messages(sessionId).then((msgs) =>
-      !closed && setItems(msgs.map((m) => ({ kind: "text", role: m.role, text: m.text, sources: m.sources }))),
-    );
+    turnModifiedRef.current = false;
+    api.messages(sessionId).then((msgs) => {
+      if (closed) return;
+      const hydrated: ChatItem[] = [];
+      for (const m of msgs) {
+        if (m.tools?.length) {
+          for (const t of m.tools) {
+            hydrated.push({
+              kind: "tool",
+              id: t.id ?? null,
+              name: t.name,
+              args: t.args ?? {},
+              status: t.ok ? "ok" : "error",
+              result: t.result,
+            });
+          }
+        }
+        hydrated.push({
+          kind: "text",
+          role: m.role,
+          text: m.text,
+          sources: m.sources,
+          turnId: m.turn_id,
+          canUndo: m.can_undo,
+        });
+      }
+      setItems(hydrated);
+    });
 
     const proto = location.protocol === "https:" ? "wss" : "ws";
     const connect = () => {
@@ -52,7 +78,7 @@ export function useChatSocket(sessionId: string | null, handlers: Handlers) {
         setConnected(false);
         setBusy(false);
         setConfirm(null);
-        setItems((xs) => xs.map((x) => x.kind === "text" && x.streaming ? { ...x, streaming: false } : x));
+        setItems((xs) => xs.map((x) => (x.kind === "text" && x.streaming ? { ...x, streaming: false } : x)));
         if (event.code === 4401 || event.code === 4404) {
           h.current.onError("Không mở được kết nối cho phiên này. Hãy tải lại trang.");
           return;
@@ -77,17 +103,39 @@ export function useChatSocket(sessionId: string | null, handlers: Handlers) {
   const handle = (ev: ServerEvent) => {
     switch (ev.type) {
       case "turn.start":
+        turnModifiedRef.current = false;
         setBusy(true);
         break;
       case "skill.selected":
         setItems((xs) => [...xs, { kind: "notice", text: `Tự chọn Skill: ${ev.name === "ra-soat-van-ban" ? "Rà soát văn bản" : ev.name}` }]);
         break;
-      case "turn.end":
+      case "turn.end": {
+        const modified = turnModifiedRef.current;
+        turnModifiedRef.current = false;
         setBusy(false);
         setConfirm(null);
-        setItems((xs) => xs.map((x) => (x.kind === "text" && x.streaming ? { ...x, streaming: false } : x)));
+        setItems((xs) => {
+          const stopped = xs.map((x) => (x.kind === "text" && x.streaming ? { ...x, streaming: false } : x));
+          if (!modified) return stopped;
+          let lastModel = -1;
+          for (let i = stopped.length - 1; i >= 0; i--) {
+            const it = stopped[i];
+            if (it.kind === "text" && it.role === "model") {
+              lastModel = i;
+              break;
+            }
+          }
+          if (lastModel < 0) return stopped;
+          return stopped.map((x, idx) => {
+            if (x.kind !== "text" || x.role !== "model") return x;
+            if (idx === lastModel) return { ...x, canUndo: true };
+            return x.canUndo ? { ...x, canUndo: false } : x;
+          });
+        });
         break;
+      }
       case "turn.cancelled":
+        turnModifiedRef.current = false;
         setConfirm(null);
         setItems((xs) => [...xs, { kind: "notice", text: "Đã dừng theo yêu cầu." }]);
         break;
@@ -123,10 +171,12 @@ export function useChatSocket(sessionId: string | null, handlers: Handlers) {
         );
         break;
       case "file.changed":
+        if (ev.version > 1) turnModifiedRef.current = true;
         setItems((xs) => addChange(xs, { kind: "change", fileId: ev.file_id, fileName: ev.file_name, version: ev.version, summary: ev.summary }));
         h.current.onFileChanged(ev.file_id, ev.diff);
         break;
       case "workspace.changed":
+        if (ev.change === "edited") turnModifiedRef.current = true;
         h.current.onWorkspaceChanged?.(ev);
         break;
       case "confirm.request":
@@ -162,7 +212,14 @@ export function useChatSocket(sessionId: string | null, handlers: Handlers) {
     });
   }, []);
 
-  return { items, busy, connected, confirm, send, cancel, answerConfirm };
+  const markTurnUndone = useCallback(() => {
+    setItems((xs) => [
+      ...xs.map((x) => (x.kind === "text" && x.canUndo ? { ...x, canUndo: false } : x)),
+      { kind: "notice", text: "Đã hoàn tác thay đổi của lượt gần nhất." },
+    ]);
+  }, []);
+
+  return { items, busy, connected, confirm, send, cancel, answerConfirm, markTurnUndone };
 }
 
 /**

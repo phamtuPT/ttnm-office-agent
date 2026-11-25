@@ -440,7 +440,7 @@ def test_local_workspace_chat_and_rules(tmp_path, monkeypatch, db):
             reopened = client.post(url + "/connection")
             assert reopened.status_code == 200, reopened.text
             assert reopened.json() == {"id": wid, "display_name": root.name, "connected": True}
-            assert len(client.get(url + "/file-rules").json()["rules"]) == 2
+            assert len(client.get(url + "/file-rules").json()["rules"]) == 3
             assert client.delete(url + "/connection").status_code == 200
             db.get(Workspace, wid).root_path = None
             db.commit()
@@ -539,7 +539,10 @@ def test_forget_workspace_hides_it_until_folder_is_selected_again(tmp_path, monk
             restored = client.post("/api/workspaces", json={})
             assert restored.status_code == 200, restored.text
             assert restored.json()["id"] == wid
-            assert client.get(url + "/file-rules").json()["rules"] == [{"path": "keep.doc", "denied": ["edit"]}]
+            assert client.get(url + "/file-rules").json()["rules"] == [
+                {"path": "", "denied": ["delete"], "directory": True},
+                {"path": "keep.doc", "denied": ["edit"]},
+            ]
             assert wid in {item["id"] for item in client.get("/api/workspaces").json()["workspaces"]}
         finally:
             client.delete(url + "/connection")

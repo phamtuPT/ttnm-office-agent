@@ -262,14 +262,19 @@ test("Cài đặt mở giao diện, Skill và phiếu SUS", async ({ page }) => 
   const models = page.getByRole("dialog", { name: "Cài đặt mô hình AI" });
   await expect(models.getByRole("radio", { name: /Google Gemini/ })).toBeVisible();
   await expect(models.getByRole("button", { name: /^(Skill|MCP)$/ })).toHaveCount(0);
-  await models.getByRole("button", { name: "Huỷ", exact: true }).click();
+  await models.getByRole("button", { name: "Hủy", exact: true }).click();
   await expect(page.getByRole("link", { name: /Phiếu đánh giá trải nghiệm/ })).toHaveCount(0);
   await trigger.click();
   await page.keyboard.press("Escape");
   await expect(trigger).toBeFocused();
   await expect(trigger).toHaveAttribute("aria-expanded", "false");
   await trigger.click();
-  await expect(page.getByRole("button", { name: /Chuyển giao diện (sáng|tối)/ })).toHaveCount(0);
+  const quickTheme = page.getByRole("button", { name: "Chuyển giao diện tối", exact: true });
+  await quickTheme.click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await page.getByRole("button", { name: "Chuyển giao diện sáng", exact: true }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+  await trigger.click();
   await page.getByRole("button", { name: "Giao diện", exact: true }).click();
   const appearance = page.getByRole("dialog", { name: "Giao diện" });
   await appearance.getByRole("button", { name: "Tối", exact: true }).click();
@@ -278,7 +283,7 @@ test("Cài đặt mở giao diện, Skill và phiếu SUS", async ({ page }) => 
   await trigger.click();
   await page.getByRole("button", { name: "Skill", exact: true }).click();
   const skills = page.getByRole("dialog", { name: "Cài đặt Skill" });
-  await expect(skills.getByText(/Rà soát văn bản/)).toBeVisible();
+  await expect(skills.getByText("Rà soát văn bản", { exact: true })).toBeVisible();
   const chooser = page.waitForEvent("filechooser");
   await skills.getByRole("button", { name: "Chọn file", exact: true }).click();
   await (await chooser).setFiles({ name: "SKILL.md", mimeType: "text/markdown", buffer: Buffer.from("---\nname: bien-ban\ndescription: Soạn biên bản\n---\nDùng mẫu A.") });
@@ -499,7 +504,7 @@ test("lấy danh sách model từ cấu hình chưa lưu rồi chọn model chí
     await liteModel.selectOption("gemma3:1b");
     await expect(mainModel).toHaveValue("qwen3:4b");
     await expect(liteModel).toHaveValue("gemma3:1b");
-    await dialog.getByRole("button", { name: "Huỷ" }).click();
+    await dialog.getByRole("button", { name: "Hủy" }).click();
     expect((await (await page.request.get("/api/settings")).json()).provider).toBe("mock");
   } finally {
     server.close();
@@ -539,7 +544,7 @@ test("lưu nhà cung cấp tùy chỉnh và chat qua Base URL đã lưu", async 
   try {
     const addr = server.address();
     if (!addr || typeof addr === "string") throw new Error("Thiếu cổng thử nghiệm");
-    await newSession(page, "Bảng tính");
+    await newSession(page, "Tài liệu");
     const settings = page.getByTitle("Đổi mô hình AI", { exact: true });
     await settings.click();
     const dialog = page.getByRole("dialog", { name: "Cài đặt mô hình AI" });

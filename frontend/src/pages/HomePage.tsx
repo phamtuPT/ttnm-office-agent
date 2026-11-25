@@ -186,7 +186,7 @@ export function HomePage({ bar, onError, workspaceId }: {
               ? tr("Lịch sử hội thoại của phiên sẽ bị xóa vĩnh viễn. Tệp và bản lưu trong workspace vẫn được giữ.")
               : tr("Toàn bộ {0} tệp, các phiên bản sao lưu và lịch sử hội thoại của phiên này sẽ bị xoá vĩnh viễn. Hãy tải về những tệp cần giữ trước.", toDelete.files.length)}</p>
             <div className="modal-actions">
-              <button className="btn" onClick={() => setToDelete(null)} autoFocus>{tr("Huỷ")}</button>
+              <button className="btn" onClick={() => setToDelete(null)} autoFocus>{tr("Hủy")}</button>
               <button className="btn danger" onClick={() => remove(toDelete)}><Trash2 size={15} aria-hidden /> {tr("Xoá vĩnh viễn")}</button>
             </div>
           </div>

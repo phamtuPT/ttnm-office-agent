@@ -15,8 +15,8 @@ from ..config import get_settings
 from ..db import Workspace
 from ..preview import render, thumbnail
 from ..tools.registry import REGISTRY, ToolCtx, ToolError
-from ..tools.word import document_equations, resolve_suggestion, reviewable_suggestions
-from ..workspaces import bridge, manual, service, windows_fs
+from ..tools.word import document_comments, document_equations, resolve_suggestion, reviewable_suggestions
+from ..workspaces import bridge, managed_fs, manual, service, windows_fs
 from .deps import get_db
 
 router = APIRouter(prefix="/api/workspaces", tags=["workspaces"])
@@ -56,12 +56,14 @@ def recent(request: Request, cursor: int = 0, db=Depends(get_db), user=Depends(c
 
 class Connect(BaseModel):
     workspace_id: str | None = None
+    name: str | None = Field(None, max_length=120)
 
 
 def verify_root(db, root, owner_id):
-    private_dir = get_settings().storage_dir.resolve()
-    if root.path == private_dir or root.path in private_dir.parents or private_dir in root.path.parents:
-        raise HTTPException(409, "Chọn thư mục nằm ngoài kho riêng của ứng dụng")
+    if not isinstance(root, managed_fs.ManagedRoot):
+        private_dir = get_settings().storage_dir.resolve()
+        if root.path == private_dir or root.path in private_dir.parents or private_dir in root.path.parents:
+            raise HTTPException(409, "Chọn thư mục nằm ngoài kho riêng của ứng dụng")
     for other in db.query(Workspace).filter(
         Workspace.root_id != root.id, Workspace.user_id.is_distinct_from(owner_id),
     ):
@@ -96,6 +98,8 @@ def connect(body: Connect, request: Request, db=Depends(get_db), user=Depends(cu
         if bridge.enabled():
             descriptor = bridge.request("pick")
             root = bridge.RemoteRoot(descriptor) if descriptor else None
+        elif managed_fs.enabled():
+            root = managed_fs.create_workspace(body.name)
         else:
             path = windows_fs.pick()
             root = windows_fs.connect(path) if path else None
@@ -116,7 +120,8 @@ def connect(body: Connect, request: Request, db=Depends(get_db), user=Depends(cu
                 saved = get_workspace(db, saved.id, user)
             else:
                 saved = Workspace(root_id=root.id, display_name=root.path.name,
-                                  user_id=user.id if user else None, ancestors=root.ancestors)
+                                  user_id=user.id if user else None, ancestors=root.ancestors,
+                                  rules={"": {"path": "", "file_id": root.id, "denied": ["delete"], "directory": True}})
                 db.add(saved)
             return attach_root(db, saved, root)
         finally:
@@ -137,6 +142,8 @@ def reconnect(workspace_id: str, request: Request, db=Depends(get_db), user=Depe
             if bridge.enabled():
                 op = "connect" if workspace.root_path else "connect_id"
                 root = bridge.RemoteRoot(bridge.request(op, [workspace.root_path or workspace.root_id]))
+            elif managed_fs.enabled() or managed_fs.is_managed(workspace.root_id):
+                root = managed_fs.connect(workspace.root_path)
             else:
                 root = (windows_fs.connect(workspace.root_path) if workspace.root_path
                     else windows_fs.connect_by_identity(workspace.root_id))
@@ -441,8 +448,12 @@ def word_review(workspace_id, path):
 def suggestions(workspace_id: str, request: Request, path: str, db=Depends(get_db), user=Depends(current_user)):
     require_local(request)
     workspace = get_workspace(db, workspace_id, user)
-    _, revision, _, pairs = word_review(workspace.id, path)
-    return {"revision": revision, "suggestions": [item for item, _, _ in pairs.values()]}
+    _, revision, doc, pairs = word_review(workspace.id, path)
+    return {
+        "revision": revision,
+        "suggestions": [item for item, _, _ in pairs.values()],
+        "comments": document_comments(doc),
+    }
 
 
 class Decision(BaseModel):
