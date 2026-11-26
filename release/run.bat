@@ -77,7 +77,7 @@ if errorlevel 1 (
 type nul > "%BRIDGE_DIR%\app\__init__.py"
 
 echo [3/4] Dang khoi dong dich vu chon thu muc Windows...
-powershell -NoProfile -Command "Start-Process -FilePath $env:HOST_PYTHONW -ArgumentList '-m','app.workspaces.companion' -WorkingDirectory $env:BRIDGE_DIR -WindowStyle Hidden"
+powershell -NoProfile -Command "$arg = @{ FilePath = $env:HOST_PYTHONW; ArgumentList = '-m','app.workspaces.companion'; WorkingDirectory = $env:BRIDGE_DIR }; if ([IO.Path]::GetFileName($env:HOST_PYTHONW) -notlike 'pythonw*') { $arg.WindowStyle = 'Hidden' }; Start-Process @arg"
 
 echo [4/4] Dang cho he thong san sang tai http://127.0.0.1:%APP_PORT% ...
 powershell -NoProfile -Command "$ok=$false; for($i=0;$i -lt 90;$i++){ Start-Sleep -Seconds 1; try { $h=Invoke-RestMethod ('http://127.0.0.1:'+$env:APP_PORT+'/api/health') -TimeoutSec 2; $c=[Net.Sockets.TcpClient]::new(); try { $c.Connect('127.0.0.1',[int]$env:WORKSPACE_BRIDGE_PORT) } finally { $c.Dispose() }; if($h.ok){ $ok=$true; break } } catch {} }; if(-not $ok){ exit 1 }"

@@ -817,3 +817,19 @@ def test_workspace_session_assets_resolve_epoch_and_require_local(tmp_path, monk
                 assert non_local.get(f"/api/sessions/{sid}/assets/{asset_name}").status_code == 404
         finally:
             client.delete(f"/api/workspaces/{wid}/connection")
+
+
+def test_picker_rejects_non_default_desktop_and_releases_lock(monkeypatch):
+    origin = "http://127.0.0.1:5173"
+    monkeypatch.setattr(get_settings(), "local_workspace_enabled", True)
+    monkeypatch.setattr(windows_fs, "_desktop_name", lambda: "exebox-hidden")
+
+    with pytest.raises(PermissionError, match="exebox-hidden"):
+        windows_fs.pick()
+
+    with TestClient(app, base_url=origin, client=("127.0.0.1", 50000), headers={"origin": origin}) as client:
+        for _ in range(2):
+            resp = client.post("/api/workspaces", json={})
+            assert resp.status_code == 409
+            assert "exebox-hidden" in resp.json()["detail"]
+            assert not service.PICKER.locked()

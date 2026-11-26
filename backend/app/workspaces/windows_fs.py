@@ -306,13 +306,42 @@ def connect(path):
         raise
 
 
+def _desktop_name():
+    if os.name != "nt":
+        return None
+    user32 = c.WinDLL("user32", use_last_error=True)
+    get_tid = kernel.GetCurrentThreadId
+    get_tid.restype = w.DWORD
+    get_desk = user32.GetThreadDesktop
+    get_desk.argtypes, get_desk.restype = [w.DWORD], w.HANDLE
+    get_info = user32.GetUserObjectInformationW
+    get_info.argtypes = [w.HANDLE, c.c_int, c.c_void_p, w.DWORD, c.POINTER(w.DWORD)]
+    get_info.restype = w.BOOL
+    desk = get_desk(get_tid())
+    if not desk:
+        return None
+    buf = c.create_unicode_buffer(256)
+    needed = w.DWORD()
+    if not get_info(desk, 2, buf, c.sizeof(buf), c.byref(needed)):
+        return None
+    return buf.value
+
+
 def pick():
+    desktop = _desktop_name()
+    if desktop and desktop.casefold() != "default":
+        raise PermissionError(
+            f"Hộp thoại chọn thư mục đang chạy ở desktop nền ({desktop}) nên không hiển thị trên màn hình. "
+            "Hãy tự mở PowerShell/cmd trên Windows rồi chạy Start-Workspace.ps1 hoặc chạy trực tiếp run.bat."
+        )
     import tkinter as tk
     from tkinter import filedialog
 
     window = tk.Tk()
     window.withdraw()
+    window.update_idletasks()
     window.attributes("-topmost", True)
+    window.lift()
     try:
         return filedialog.askdirectory(parent=window, title="Chọn thư mục workspace", mustexist=True)
     finally:

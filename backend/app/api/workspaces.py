@@ -116,6 +116,8 @@ def connect(body: Connect, request: Request, db=Depends(get_db), user=Depends(cu
             return Response(status_code=204)
     except ConnectionError as error:
         raise HTTPException(503, str(error)) from error
+    except (PermissionError, OSError) as error:
+        raise HTTPException(409, str(error) or "Không mở được thư mục cục bộ trên ổ NTFS") from error
     except Exception:
         raise HTTPException(409, "Không mở được thư mục cục bộ trên ổ NTFS") from None
     finally:
