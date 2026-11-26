@@ -1,0 +1,66 @@
+name: ttnm-office-agent
+
+services:
+  backend:
+    image: minhdz163/ttnm-office-agent-backend:latest
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      SANDBOX_URL: http://sandbox:9000
+      DATABASE_URL: postgresql://office:${POSTGRES_PASSWORD:-officeagent2026}@db:5432/office_agent
+      LOCAL_WORKSPACE_ENABLED: "true"
+      LOCAL_WORKSPACE_ORIGIN: http://127.0.0.1:${APP_PORT:-3001}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - storage:/data
+    networks: [default, sandboxnet]
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: office
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-officeagent2026}
+      POSTGRES_DB: office_agent
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U office -d office_agent"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  frontend:
+    image: minhdz163/ttnm-office-agent-frontend:latest
+    ports:
+      - "127.0.0.1:${APP_PORT:-3001}:80"
+    depends_on:
+      - backend
+    restart: unless-stopped
+
+  sandbox:
+    image: minhdz163/ttnm-office-agent-sandbox:latest
+    networks: [sandboxnet]
+    read_only: true
+    tmpfs:
+      - /tmp:size=256m
+    mem_limit: 1536m
+    cpus: 1.0
+    pids_limit: 128
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+
+networks:
+  sandboxnet:
+    internal: true
+
+volumes:
+  storage:
+  pgdata:
