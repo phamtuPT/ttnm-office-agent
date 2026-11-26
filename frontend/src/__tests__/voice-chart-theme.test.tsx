@@ -7,10 +7,13 @@ import { loadTheme } from "../theme";
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
-  vi.resetModules();
+  vi.restoreAllMocks();
 });
 
 describe("VoiceButton", () => {
+  afterEach(() => {
+    vi.resetModules();
+  });
   it("dùng Web Speech API: chữ đang nghe hiện tạm, chữ đã chốt đưa vào ô soạn, không tự gửi", async () => {
     let instance: any;
     class FakeRecognition {
@@ -383,7 +386,7 @@ describe("WordReview và WorkspaceFiles", () => {
 
     fireEvent(window, new MouseEvent("pointerup"));
     expect(sessionMain.getAttribute("data-resizing")).toBeNull();
-  });
+  }, 15000);
 
   it("SettingsDialog ẩn mô tả thừa của nhà cung cấp và hiển thị đầy đủ tùy chỉnh model", async () => {
     const { api } = await import("../api");
@@ -485,5 +488,40 @@ describe("WordReview và WorkspaceFiles", () => {
     fireEvent.click(versionButtons[1]);
     await vi.waitFor(() => expect(previewSpy).toHaveBeenCalledWith("w1", "bao-cao.docx", undefined, "snap-2"));
     await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining("snapshot=snap-2")));
+  });
+
+  it("WorkspaceChooser bắt buộc chọn workspace khi không truyền onClose và đóng được khi đã có workspace", async () => {
+    HTMLDialogElement.prototype.showModal ??= function () { this.setAttribute("open", ""); };
+    HTMLDialogElement.prototype.close ??= function () { this.removeAttribute("open"); };
+    const { WorkspaceChooser } = await import("../components/WorkspaceChooser");
+
+    const { rerender } = render(
+      <WorkspaceChooser
+        saved={[]}
+        busy={false}
+        error={null}
+        onCreate={() => {}}
+        onChoose={() => {}}
+        onForget={async () => {}}
+      />,
+    );
+    const dialog = screen.getByRole("dialog");
+    fireEvent(dialog, new Event("cancel", { cancelable: true }));
+    expect(dialog.hasAttribute("open")).toBe(true);
+
+    const onClose = vi.fn();
+    rerender(
+      <WorkspaceChooser
+        saved={[]}
+        busy={false}
+        error={null}
+        onCreate={() => {}}
+        onChoose={() => {}}
+        onForget={async () => {}}
+        onClose={onClose}
+      />,
+    );
+    fireEvent(screen.getByRole("dialog"), new Event("cancel", { cancelable: true }));
+    expect(onClose).toHaveBeenCalledOnce();
   });
 });

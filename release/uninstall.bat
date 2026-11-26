@@ -23,6 +23,8 @@ if /I not "%CONFIRM%"=="y" (
 )
 
 :DO_UNINSTALL
+powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*app.workspaces.companion*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }" >nul 2>&1
+
 echo Dang go toan bo container, network va image (KHONG xoa volume)...
 docker compose down --rmi all --remove-orphans
 if errorlevel 1 (
@@ -30,6 +32,8 @@ if errorlevel 1 (
     pause
     exit /b 1
 )
+
+if exist "%LOCALAPPDATA%\OfficeAgentWorkspace\bridge_runtime" rmdir /s /q "%LOCALAPPDATA%\OfficeAgentWorkspace\bridge_runtime"
 
 echo.
 echo [THANH CONG] Da go toan bo container va image.

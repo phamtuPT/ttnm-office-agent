@@ -3,6 +3,7 @@ name: ttnm-office-agent
 services:
   backend:
     image: minhdz163/ttnm-office-agent-backend:latest
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-proxy-headers"]
     env_file:
       - path: .env
         required: false
@@ -11,6 +12,8 @@ services:
       DATABASE_URL: postgresql://office:${POSTGRES_PASSWORD:-officeagent2026}@db:5432/office_agent
       LOCAL_WORKSPACE_ENABLED: "true"
       LOCAL_WORKSPACE_ORIGIN: http://127.0.0.1:${APP_PORT:-3001}
+      WORKSPACE_BRIDGE_PORT: ${WORKSPACE_BRIDGE_PORT:-18642}
+      WORKSPACE_BRIDGE_KEY: ${WORKSPACE_BRIDGE_KEY:-}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:

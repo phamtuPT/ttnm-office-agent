@@ -226,8 +226,8 @@ test("workspace chỉnh quyền bằng menu trên từng dòng", async ({ page }
   await page.getByRole("button", { name: "Đóng nơi làm việc Báo cáo" }).click();
   await expect(picker).toBeVisible();
   await page.mouse.click(5, 5);
-  await expect(picker).toBeHidden();
-  await plus.click();
+  await expect(picker).toBeVisible();
+  await page.keyboard.press("Escape");
   await expect(picker).toBeVisible();
   await page.reload();
   await expect(picker).toBeVisible();

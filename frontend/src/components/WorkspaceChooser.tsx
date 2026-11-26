@@ -10,7 +10,7 @@ export function WorkspaceChooser({ saved, busy, error, onCreate, onChoose, onFor
   onCreate: () => void;
   onChoose: (workspace: LocalWorkspace) => void;
   onForget: (id: string) => Promise<void>;
-  onClose: () => void;
+  onClose?: () => void;
 }) {
   const { t: tr } = useLocale();
   const dialog = useRef<HTMLDialogElement>(null);
@@ -56,6 +56,7 @@ export function WorkspaceChooser({ saved, busy, error, onCreate, onChoose, onFor
       setPending(null);
       return;
     }
+    if (!onClose) return;
     dialog.current?.close();
     onClose();
   };

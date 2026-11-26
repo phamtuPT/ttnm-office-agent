@@ -1,6 +1,7 @@
 import hashlib
 import io
 import logging
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Lock
@@ -49,8 +50,12 @@ def capability(request: Request):
 @router.get("")
 def recent(request: Request, cursor: int = 0, db=Depends(get_db), user=Depends(current_user)):
     require_local(request)
-    rows = db.query(Workspace).filter_by(user_id=user.id if user else None, archived=False).order_by(
-        Workspace.display_name, Workspace.id).offset(max(0, cursor)).limit(51).all()
+    query = db.query(Workspace).filter_by(user_id=user.id if user else None, archived=False)
+    if bridge.enabled() or os.name == "nt":
+        query = query.filter(~Workspace.root_id.startswith(managed_fs.PREFIX))
+    elif managed_fs.enabled():
+        query = query.filter(Workspace.root_id.startswith(managed_fs.PREFIX))
+    rows = query.order_by(Workspace.display_name, Workspace.id).offset(max(0, cursor)).limit(51).all()
     return {"workspaces": [output(r) for r in rows[:50]], "next_cursor": cursor + 50 if len(rows) > 50 else None}
 
 
@@ -144,6 +149,8 @@ def reconnect(workspace_id: str, request: Request, db=Depends(get_db), user=Depe
             return output(workspace)
         try:
             if bridge.enabled():
+                if managed_fs.is_managed(workspace.root_id):
+                    raise HTTPException(409, "Workspace này chỉ dùng trong chế độ Docker nội bộ. Dùng dấu + để chọn thư mục Windows.")
                 op = "connect" if workspace.root_path else "connect_id"
                 root = bridge.RemoteRoot(bridge.request(op, [workspace.root_path or workspace.root_id]))
             elif managed_fs.enabled() or managed_fs.is_managed(workspace.root_id):
@@ -151,6 +158,8 @@ def reconnect(workspace_id: str, request: Request, db=Depends(get_db), user=Depe
             else:
                 root = (windows_fs.connect(workspace.root_path) if workspace.root_path
                     else windows_fs.connect_by_identity(workspace.root_id))
+        except HTTPException:
+            raise
         except OSError:
             raise HTTPException(409, "Không truy cập được thư mục đã lưu. Nếu đã di chuyển thư mục, hãy mở vị trí mới bằng dấu +.") from None
         try:

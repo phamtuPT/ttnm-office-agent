@@ -6,7 +6,7 @@ from multiprocessing import AuthenticationError
 from multiprocessing.connection import Client
 from pathlib import PureWindowsPath
 
-PORT = int(os.environ.get("WORKSPACE_BRIDGE_PORT", "18642"))
+PORT = int(os.environ.get("WORKSPACE_BRIDGE_PORT") or "18642")
 ERRORS = {cls.__name__: cls for cls in (OSError, FileExistsError, FileNotFoundError, PermissionError)}
 
 

@@ -212,10 +212,11 @@ export default function App() {
       {(settingsSection === "appearance" || settingsSection === "personalization") && <PreferencesDialog
         section={settingsSection} onClose={() => setSettingsSection(null)} mode={mode} theme={theme} onMode={setMode}
         appearance={appearance} onAppearance={setAppearance} onLocale={setLocale} reply={reply} onReply={setReply} />}
-      {(chooserOpen ?? chooserRequired) && <WorkspaceChooser
+      {(chooserRequired || chooserOpen) && <WorkspaceChooser
         saved={(workspaces ?? []).filter((item) => closedWorkspaces.includes(item.id))}
         busy={openingWorkspace} error={workspaceOpenError} onCreate={openWorkspace}
-        onChoose={selectWorkspace} onForget={forgetWorkspace} onClose={() => setChooserOpen(false)} />}
+        onChoose={selectWorkspace} onForget={forgetWorkspace}
+        onClose={chooserRequired ? undefined : () => setChooserOpen(false)} />}
     </LocaleContext.Provider>
   );
 }

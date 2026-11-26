@@ -130,6 +130,33 @@ def test_workspace_history_snapshot_preview_and_content(tmp_path, monkeypatch):
             assert missing.status_code == 409
         finally:
             client.delete(f"{url}/connection")
+
+
+def test_bridge_mode_filters_out_managed_workspaces_in_recent_and_reconnect(monkeypatch):
+    from app.api import workspaces as workspaces_api
+    from app.db import SessionLocal
+    from app.workspaces import bridge
+
+    origin = "http://127.0.0.1:5173"
+    settings = get_settings()
+    monkeypatch.setattr(settings, "local_workspace_enabled", True)
+    with SessionLocal() as db:
+        managed = Workspace(root_id="managed:999:1", root_path="/data/workspaces/Workspace X",
+                            display_name="DockerOnly", ancestors=[], rules={})
+        db.add(managed)
+        db.commit()
+        mid = managed.id
+    monkeypatch.setattr(bridge, "enabled", lambda: True)
+    monkeypatch.setattr(workspaces_api.service, "local", lambda _req: True)
+    with TestClient(app, base_url=origin, client=("127.0.0.1", 50000), headers={"origin": origin}) as client:
+        listed = client.get("/api/workspaces")
+        assert listed.status_code == 200
+        assert all(w["id"] != mid for w in listed.json()["workspaces"])
+        reconnect = client.post(f"/api/workspaces/{mid}/connection")
+        assert reconnect.status_code == 409
+
+
+def test_manual_edit_persists_and_rejects_stale_revision(tmp_path, monkeypatch):
     from pptx import Presentation
 
     root = tmp_path / "manual"

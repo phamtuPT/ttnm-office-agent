@@ -26,11 +26,6 @@ if not exist ".env" (
     )
 )
 
-set "APP_PORT=3001"
-if exist ".env" (
-    for /f "tokens=1,2 delims==" %%A in ('findstr /B "APP_PORT=" ".env"') do set "APP_PORT=%%B"
-)
-
 echo [1/2] Dang keo cac image phien ban moi nhat tu Docker Hub...
 docker compose pull
 if errorlevel 1 (
@@ -39,15 +34,5 @@ if errorlevel 1 (
     exit /b 1
 )
 
-echo [2/2] Dang khoi dong cac container...
-docker compose up -d
-if errorlevel 1 (
-    echo [LOI] Khong khoi dong duoc container.
-    pause
-    exit /b 1
-)
-
-echo.
-echo [THANH CONG] He thong da san sang tai: http://127.0.0.1:%APP_PORT%
-echo Ban co the mo trinh duyet vao dia chi tren va bam nut Cai dat de nhap API key / chon model.
-pause
+echo [2/2] Dang khoi dong he thong va mo trinh duyet...
+call "%~dp0run.bat"
