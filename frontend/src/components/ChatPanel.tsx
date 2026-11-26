@@ -1,5 +1,5 @@
 import { translator, useLocale, type Locale } from "../locale";
-import { BookOpen, Check, ChevronRight, Download, FilePen, ImagePlus, LoaderCircle, Mic, Save, SendHorizontal, Square, Undo2, X } from "lucide-react";
+import { Check, ChevronRight, Download, FilePen, ImagePlus, LoaderCircle, Mic, Save, SendHorizontal, Square, Undo2, X } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { api, EXTENSIONS_CHANGED } from "../api";
 import type { ChatItem, FileKind, QuickActionDraft, Selection, SkillOption, Source, TurnAdditions } from "../types";
@@ -103,7 +103,6 @@ export function ChatPanel(p: Props) {
   const [skill, setSkill] = useState("");
   const [skillIndex, setSkillIndex] = useState(0);
   const [skillMenuDismissed, setSkillMenuDismissed] = useState(false);
-  const [skillPickerOpen, setSkillPickerOpen] = useState(false);
   const [showAllSkills, setShowAllSkills] = useState(false);
   const [quick, setQuick] = useState<QuickActionDraft | null>(null);
   const [pending, setPending] = useState<QuickActionDraft | null>(null);
@@ -113,7 +112,6 @@ export function ChatPanel(p: Props) {
   const [elapsed, setElapsed] = useState(0);
   const endRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
-  const composerRef = useRef<HTMLDivElement>(null);
   const skillMenuId = useId();
   const activeSkillRef = useRef<HTMLDivElement>(null);
   const attachmentRef = useRef<HTMLInputElement>(null);
@@ -137,22 +135,6 @@ export function ChatPanel(p: Props) {
     const timer = setInterval(() => setElapsed((s) => s + 1), 1000);
     return () => clearInterval(timer);
   }, [p.busy]);
-
-  useEffect(() => {
-    if (!skillPickerOpen) return;
-    const dismissOutside = (e: PointerEvent) => {
-      if (e.target instanceof Node && !composerRef.current?.contains(e.target)) setSkillPickerOpen(false);
-    };
-    const dismissEscape = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setSkillPickerOpen(false);
-    };
-    document.addEventListener("pointerdown", dismissOutside);
-    document.addEventListener("keydown", dismissEscape);
-    return () => {
-      document.removeEventListener("pointerdown", dismissOutside);
-      document.removeEventListener("keydown", dismissEscape);
-    };
-  }, [skillPickerOpen]);
 
   const useDraft = (draft: QuickActionDraft) => {
     setText(draft.text);
@@ -204,7 +186,7 @@ export function ChatPanel(p: Props) {
 
   const query = /^\s*\/([^\s/]*)$/.exec(text)?.[1]?.toLowerCase();
   const slashOpen = query !== undefined && !skillMenuDismissed;
-  const showSkills = (slashOpen || skillPickerOpen) && !quick && !pending;
+  const showSkills = slashOpen && !quick && !pending;
 
   useEffect(() => {
     if (!showSkills) setShowAllSkills(false);
@@ -228,7 +210,6 @@ export function ChatPanel(p: Props) {
     setSkill(name);
     if (query !== undefined) setText("");
     setSkillIndex(0);
-    setSkillPickerOpen(false);
     inputRef.current?.focus();
   };
 
@@ -240,7 +221,6 @@ export function ChatPanel(p: Props) {
     && (text.trim().length > 0 || images.length > 0);
   const submit = () => {
     if (!canSend) return;
-    setSkillPickerOpen(false);
     const attachments = images.map((x) => x.img);
     const sent = quick ? p.onSend(text.trim(), attachments, quick) : skill
       ? p.onSend(text.trim(), attachments, undefined, { skill })
@@ -318,7 +298,7 @@ export function ChatPanel(p: Props) {
         ))}
       </div>
 
-      <div className="composer" ref={composerRef}>
+      <div className="composer">
         {showSkills && <div className="skill-suggestions">
           {hasKindFilter && (
             <div className="skill-suggestions-head">
@@ -380,7 +360,6 @@ export function ChatPanel(p: Props) {
               e.preventDefault();
               e.stopPropagation();
               setSkillMenuDismissed(true);
-              setSkillPickerOpen(false);
             } else if (showSkills && matches.length && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
               e.preventDefault();
               const baseIdx = activeIndex < 0 ? 0 : activeIndex;
@@ -411,13 +390,6 @@ export function ChatPanel(p: Props) {
             onStart={() => setComposerError("")}
             onError={setComposerError}
           />
-          {skills.length > 0 && (
-            <button type="button" className="btn icon ghost" title={tr("Chọn Skill")}
-              aria-label={tr("Chọn Skill")} aria-expanded={showSkills}
-              onClick={() => { setSkillPickerOpen((o) => !o); setSkillIndex(0); }}>
-              <BookOpen size={17} aria-hidden />
-            </button>
-          )}
           <span className="hint">{tr("Enter gửi · Shift+Enter xuống dòng")}</span>
           <span className="spacer" />
           {p.busy ? (

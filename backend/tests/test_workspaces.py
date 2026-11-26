@@ -65,7 +65,71 @@ def test_rename_workspace_tab_keeps_file_identity_and_updates_sessions(tmp_path,
         finally:
             client.delete(f"/api/workspaces/{wid}/connection")
 
-def test_manual_edit_persists_and_rejects_stale_revision(tmp_path, monkeypatch):
+
+def test_rename_workspace_display_name_persists_across_reconnect(tmp_path, monkeypatch):
+    root = tmp_path / "ws-rename"
+    root.mkdir(parents=True)
+    settings = get_settings()
+    origin = "http://127.0.0.1:5173"
+    monkeypatch.setattr(settings, "local_workspace_enabled", True)
+    monkeypatch.setattr(settings, "storage_dir", tmp_path / "storage")
+    monkeypatch.setattr(windows_fs, "pick", lambda: str(root))
+    with TestClient(app, base_url=origin, client=("127.0.0.1", 50000), headers={"origin": origin}) as client:
+        wid = client.post("/api/workspaces", json={}).json()["id"]
+        try:
+            assert client.patch(f"/api/workspaces/{wid}", json={"name": "   "}).status_code == 422
+            renamed = client.patch(f"/api/workspaces/{wid}", json={"name": "  Dự án Q4  "})
+            assert renamed.status_code == 200, renamed.text
+            assert renamed.json() == {"id": wid, "display_name": "Dự án Q4", "connected": True}
+
+            assert client.delete(f"/api/workspaces/{wid}/connection").status_code == 200
+            reconnected = client.post(f"/api/workspaces/{wid}/connection")
+            assert reconnected.status_code == 200, reconnected.text
+            assert reconnected.json() == {"id": wid, "display_name": "Dự án Q4", "connected": True}
+        finally:
+            client.delete(f"/api/workspaces/{wid}/connection")
+
+
+def test_workspace_history_snapshot_preview_and_content(tmp_path, monkeypatch):
+    root = tmp_path / "hist"
+    root.mkdir(parents=True)
+    doc = root / "notes.docx"
+    seed = Document()
+    seed.add_paragraph("Phiên bản đầu tiên")
+    seed.save(doc)
+    first_bytes = doc.read_bytes()
+    settings = get_settings()
+    origin = "http://127.0.0.1:5173"
+    monkeypatch.setattr(settings, "local_workspace_enabled", True)
+    monkeypatch.setattr(settings, "storage_dir", tmp_path / "storage")
+    monkeypatch.setattr(windows_fs, "pick", lambda: str(root))
+    with TestClient(app, base_url=origin, client=("127.0.0.1", 50000), headers={"origin": origin}) as client:
+        wid = client.post("/api/workspaces", json={}).json()["id"]
+        try:
+            url = f"/api/workspaces/{wid}"
+            rev = client.get(f"{url}/preview", params={"path": "notes.docx"}).json()["revision"]
+            edit = {"op": "docx.add_paragraph", "text": "Bản chỉnh sửa thứ hai"}
+            updated = client.post(f"{url}/manual-edit", json={"path": "notes.docx", "revision": rev, "edit": edit})
+            assert updated.status_code == 200, updated.text
+
+            hist = client.get(f"{url}/history", params={"path": "notes.docx"}).json()
+            assert len(hist["versions"]) >= 1
+            snap_id = hist["versions"][0]["id"]
+
+            snap_content = client.get(f"{url}/content", params={"path": "notes.docx", "snapshot": snap_id})
+            assert snap_content.status_code == 200
+            assert snap_content.content == first_bytes
+
+            snap_preview = client.get(f"{url}/preview", params={"path": "notes.docx", "snapshot": snap_id})
+            assert snap_preview.status_code == 200
+            paragraphs = [p["text"] for p in snap_preview.json()["outline"]["paragraphs"]]
+            assert "Phiên bản đầu tiên" in paragraphs
+            assert "Bản chỉnh sửa thứ hai" not in paragraphs
+
+            missing = client.get(f"{url}/preview", params={"path": "notes.docx", "snapshot": "0" * 64})
+            assert missing.status_code == 409
+        finally:
+            client.delete(f"{url}/connection")
     from pptx import Presentation
 
     root = tmp_path / "manual"

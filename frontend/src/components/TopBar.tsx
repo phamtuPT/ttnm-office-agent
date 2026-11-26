@@ -1,9 +1,8 @@
 import { useLocale } from "../locale";
-import { BookOpen, ClipboardCheck, Cpu, FolderOpen, LogOut, Moon, Palette, Plus, Settings, ShieldCheck, SlidersHorizontal, Sun, UserRound, X } from "lucide-react";
+import { BookOpen, ClipboardCheck, Cpu, FolderOpen, LogOut, Palette, Plus, Settings, ShieldCheck, SlidersHorizontal, UserRound, X } from "lucide-react";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { closeTab, useOpenTabs } from "../openTabs";
 import { navigate } from "../router";
-import type { Theme } from "../theme";
 import type { AppSettings, AuthUser, LocalWorkspace } from "../types";
 import { FileKindIcon, Logo } from "./icons";
 import type { SettingsSection } from "./SettingsDialog";
@@ -14,13 +13,13 @@ const PROVIDER_LABEL: Record<string, string> = { gemini: "Gemini", openai: "Open
 export interface BarProps {
   settings: AppSettings | null;
   onOpenSettings: (section?: SettingsSection | PreferencesSection) => void;
-  theme?: Theme;
-  onToggleTheme?: () => void;
   manageExtensions?: boolean;
   workspaceEnabled?: boolean;
   workspaces?: LocalWorkspace[];
   onAddWorkspace?: () => void;
   onCloseWorkspace?: (id: string, active: boolean) => void;
+  onRenameWorkspace?: (id: string, name: string) => Promise<void>;
+  onError?: (message: string) => void;
   /** Chỉ có khi máy chủ bật đăng nhập. */
   user?: AuthUser | null;
   onLogout?: () => void;
@@ -40,6 +39,9 @@ export function TopBar({ bar, activeId, right, connected = true, workspaceId }: 
   const settingsRef = useRef<HTMLDivElement>(null);
   const settingsButton = useRef<HTMLButtonElement>(null);
   const settingsId = useId();
+  const [rename, setRename] = useState<{ id: string; name: string; initial: string } | null>(null);
+  const [renaming, setRenaming] = useState(false);
+  const cancelRename = useRef(false);
   const startLabel = bar.workspaceEnabled ? tr("Thêm nơi làm việc") : tr("Bắt đầu phiên mới");
 
   useEffect(() => {
@@ -65,6 +67,33 @@ export function TopBar({ bar, activeId, right, connected = true, workspaceId }: 
     closeTab(id);
     if (id === activeId) navigate({ page: "home" });
   };
+  const editWorkspaceName = (workspace: LocalWorkspace) => {
+    if (!bar.onRenameWorkspace || renaming) return;
+    cancelRename.current = false;
+    setRename({ id: workspace.id, name: workspace.display_name, initial: workspace.display_name });
+  };
+  const saveWorkspaceName = async () => {
+    if (cancelRename.current) {
+      cancelRename.current = false;
+      setRename(null);
+      return;
+    }
+    if (!rename || !bar.onRenameWorkspace || renaming) return;
+    const next = rename.name.trim();
+    if (!next || next === rename.initial) {
+      setRename(null);
+      return;
+    }
+    setRenaming(true);
+    try {
+      await bar.onRenameWorkspace(rename.id, next);
+      setRename(null);
+    } catch (e) {
+      bar.onError?.((e as Error).message);
+    } finally {
+      setRenaming(false);
+    }
+  };
   const openPreferences = (section: PreferencesSection) => {
     setSettingsOpen(false);
     settingsButton.current?.focus();
@@ -82,11 +111,44 @@ export function TopBar({ bar, activeId, right, connected = true, workspaceId }: 
         <div className="wtabs-scroll">
         {bar.workspaceEnabled ? bar.workspaces?.map((workspace) => (
           <div key={workspace.id} className={`wtab workspace-tab ${workspace.id === workspaceId ? "on" : ""}`}>
-            <a href={`#/w/${workspace.id}`} aria-current={workspace.id === workspaceId ? "page" : undefined}
-              title={workspace.display_name}>
-              <FolderOpen size={15} aria-hidden /> <span className="t">{workspace.display_name}</span>
-            </a>
-            <button className="x" aria-label={tr("Đóng nơi làm việc {0}", workspace.display_name)}
+            {rename?.id === workspace.id ? (
+              <form className="workspace-tab-rename" onSubmit={(e) => { e.preventDefault(); void saveWorkspaceName(); }}>
+                <FolderOpen size={15} aria-hidden />
+                <input
+                  aria-label={tr("Đổi tên nơi làm việc")}
+                  value={rename.name}
+                  maxLength={255}
+                  readOnly={renaming}
+                  ref={(input) => { if (input && document.activeElement !== input) { input.focus(); input.select(); } }}
+                  onChange={(e) => setRename({ ...rename, name: e.target.value })}
+                  onBlur={() => { void saveWorkspaceName(); }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Escape" && !renaming) {
+                      cancelRename.current = true;
+                      setRename(null);
+                    }
+                  }}
+                />
+              </form>
+            ) : (
+              <a href={`#/w/${workspace.id}`} aria-current={workspace.id === workspaceId ? "page" : undefined}
+                title={workspace.display_name}
+                onDoubleClick={(e) => {
+                  if (!bar.onRenameWorkspace) return;
+                  e.preventDefault();
+                  editWorkspaceName(workspace);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "F2" && bar.onRenameWorkspace) {
+                    e.preventDefault();
+                    editWorkspaceName(workspace);
+                  }
+                }}>
+                <FolderOpen size={15} aria-hidden /> <span className="t">{workspace.display_name}</span>
+              </a>
+            )}
+            <button className="x" disabled={renaming && rename?.id === workspace.id}
+              aria-label={tr("Đóng nơi làm việc {0}", workspace.display_name)}
               title={tr("Đóng nơi làm việc {0}", workspace.display_name)}
               onClick={() => bar.onCloseWorkspace?.(workspace.id, workspace.id === workspaceId)}>
               <X size={12} aria-hidden />
@@ -124,17 +186,6 @@ export function TopBar({ bar, activeId, right, connected = true, workspaceId }: 
           <UserRound size={15} aria-hidden /> <span className="label-wide">{bar.user.name}</span>
           <button onClick={bar.onLogout} aria-label={tr("Đăng xuất")} title={tr("Đăng xuất")}><LogOut size={15} aria-hidden /></button>
         </span>
-      )}
-      {bar.onToggleTheme && (
-        <button
-          type="button"
-          className="btn icon ghost"
-          onClick={bar.onToggleTheme}
-          aria-label={tr(bar.theme === "dark" ? "Chuyển giao diện sáng" : "Chuyển giao diện tối")}
-          title={tr(bar.theme === "dark" ? "Chuyển giao diện sáng" : "Chuyển giao diện tối")}
-        >
-          {bar.theme === "dark" ? <Sun size={16} aria-hidden /> : <Moon size={16} aria-hidden />}
-        </button>
       )}
       <div className="toolbar-settings" ref={settingsRef}>
         <button type="button" className="btn" title={tr("Cài đặt")} aria-label={tr("Cài đặt")} ref={settingsButton}

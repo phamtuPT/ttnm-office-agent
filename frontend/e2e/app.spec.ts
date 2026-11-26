@@ -268,12 +268,7 @@ test("Cài đặt mở giao diện, Skill và phiếu SUS", async ({ page }) => 
   await page.keyboard.press("Escape");
   await expect(trigger).toBeFocused();
   await expect(trigger).toHaveAttribute("aria-expanded", "false");
-  await trigger.click();
-  const quickTheme = page.getByRole("button", { name: "Chuyển giao diện tối", exact: true });
-  await quickTheme.click();
-  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
-  await page.getByRole("button", { name: "Chuyển giao diện sáng", exact: true }).click();
-  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+  await expect(page.getByRole("button", { name: /Chuyển giao diện/ })).toHaveCount(0);
   await trigger.click();
   await page.getByRole("button", { name: "Giao diện", exact: true }).click();
   const appearance = page.getByRole("dialog", { name: "Giao diện" });

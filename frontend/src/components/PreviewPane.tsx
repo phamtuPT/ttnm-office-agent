@@ -517,8 +517,8 @@ export function XlsxView({ file, reloadKey, diff, selection, onSelect, onEdited,
 
 // ---------- Word (bản in) ----------
 
-export function DocxPrint({ file, reloadKey, workspaceId, revision }: {
-  file: Pick<OfficeFile, "id">; reloadKey: number; workspaceId?: string; revision?: string;
+export function DocxPrint({ file, reloadKey, workspaceId, revision, snapshot }: {
+  file: Pick<OfficeFile, "id">; reloadKey: number; workspaceId?: string; revision?: string; snapshot?: string;
 }) {
   const { t: tr } = useLocale();
   const ref = useRef<HTMLDivElement>(null);
@@ -526,20 +526,23 @@ export function DocxPrint({ file, reloadKey, workspaceId, revision }: {
   useEffect(() => {
     let active = true;
     setError(false);
-    const url = workspaceId ? api.workspaceContentUrl(workspaceId, file.id, revision) : api.fileContentUrl(file.id);
+    const url = workspaceId
+      ? api.workspaceContentUrl(workspaceId, file.id, snapshot ? undefined : revision, snapshot)
+      : api.fileContentUrl(file.id);
     fetch(url).then((r) => { if (r.ok === false) throw new Error(String(r.status)); return r.blob(); })
       .then(async (blob) => {
         const sheet = document.createElement("div");
         await renderAsync(blob, sheet, undefined, { inWrapper: true });
         if (!active) return;
         ref.current?.replaceChildren(...sheet.childNodes);
-        const eqs = await (workspaceId && revision ? api.workspaceEquations(workspaceId, file.id, revision)
+        const eqs = await (workspaceId && (revision || snapshot)
+          ? api.workspaceEquations(workspaceId, file.id, snapshot ? "" : revision ?? "", snapshot)
           : api.equations(file.id)).catch(() => []);
         if (active && ref.current && eqs.length) replaceDocxMath(ref.current, eqs);
       })
       .catch(() => { if (active) setError(true); });
     return () => { active = false; };
-  }, [file.id, reloadKey, workspaceId, revision]);
+  }, [file.id, reloadKey, workspaceId, revision, snapshot]);
   return <>{error && <p role="alert">{tr("Không dựng được bản in.")}</p>}<div ref={ref} className="docx-print" /></>;
 }
 

@@ -1,6 +1,6 @@
 import { useLocale } from "../locale";
-import { Check, PanelRightClose, PanelRightOpen, Pencil, Upload } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Bot, Upload } from "lucide-react";
+import { type CSSProperties, useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import { ChatPanel } from "../components/ChatPanel";
 import { CloseFileDialog } from "../components/CloseFileDialog";
@@ -18,13 +18,47 @@ import { navigate } from "../router";
 import type { ChatSession, FileDiff, FileKind, OfficeFile, PreviewLocation, QuickActionDraft, QuickActionId, Selection, Source } from "../types";
 import { useChatSocket } from "../useChatSocket";
 
+const ASSISTANT_WIDTH_KEY = "office-agent:assistant-width";
+const ASSISTANT_COLLAPSED_KEY = "office-agent:assistant-collapsed";
+const DEFAULT_ASSISTANT_WIDTH = 360;
+const MIN_ASSISTANT_WIDTH = 280;
+const COLLAPSE_THRESHOLD = 210;
+const COLLAPSED_ASSISTANT_WIDTH = 120;
+const MAX_ASSISTANT_WIDTH = 720;
+
+function clampAssistantWidth(width: number, containerWidth = 0): number {
+  const maxWidth = containerWidth > 0
+    ? Math.max(MIN_ASSISTANT_WIDTH, Math.min(MAX_ASSISTANT_WIDTH, Math.floor(containerWidth * 0.6), containerWidth - 320))
+    : MAX_ASSISTANT_WIDTH;
+  return Math.min(maxWidth, Math.max(MIN_ASSISTANT_WIDTH, Math.round(width)));
+}
+
+function loadAssistantWidth(): number {
+  try {
+    const raw = Number(localStorage.getItem(ASSISTANT_WIDTH_KEY));
+    if (Number.isFinite(raw) && raw > 0) return clampAssistantWidth(raw);
+  } catch { /* trình duyệt chặn lưu trữ */ }
+  return DEFAULT_ASSISTANT_WIDTH;
+}
+
+function loadAssistantCollapsed(): boolean {
+  try {
+    return localStorage.getItem(ASSISTANT_COLLAPSED_KEY) === "true";
+  } catch {
+    return false;
+  }
+}
+
 /** Không gian làm việc của một phiên: tài liệu và hội thoại cạnh nhau. */
 export function WorkspacePage({ sessionId, bar, onError, replyPreferences }: {
   sessionId: string; bar: BarProps; onError: (m: string) => void; replyPreferences?: ReplyPreferences;
 }) {
   const { t: tr } = useLocale();
   const [pane, setPane] = useState<"document" | "assistant">("document");
-  const [assistantOpen, setAssistantOpen] = useState(true);
+  const [assistantWidth, setAssistantWidth] = useState(loadAssistantWidth);
+  const [assistantCollapsed, setAssistantCollapsed] = useState(loadAssistantCollapsed);
+  const [resizing, setResizing] = useState(false);
+  const mainRef = useRef<HTMLDivElement>(null);
   const [saveDialog, setSaveDialog] = useState<"save" | "close" | null>(null);
   const [writes, setWrites] = useState<Record<string, { busy: boolean; error?: string }>>({});
   const [closing, setClosing] = useState<Pick<OfficeFile, "id" | "name"> | null>(null);
@@ -56,7 +90,6 @@ export function WorkspacePage({ sessionId, bar, onError, replyPreferences }: {
   const [diffs, setDiffs] = useState<Record<string, FileDiff>>({});
   const [showHistory, setShowHistory] = useState(false);
   const [dragging, setDragging] = useState(false);
-  const [editingTitle, setEditingTitle] = useState<string | null>(null);
 
   const refreshFiles = useCallback(async () => {
     const fs = await api.listFiles(sessionId);
@@ -140,17 +173,6 @@ export function WorkspacePage({ sessionId, bar, onError, replyPreferences }: {
     try {
       await fn(file.id);
       afterVersionChange([file.id]);
-    } catch (e) {
-      onError((e as Error).message);
-    }
-  };
-
-  const saveTitle = async () => {
-    const t = editingTitle?.trim();
-    setEditingTitle(null);
-    if (!t || !session || t === session.title) return;
-    try {
-      setSession(await api.renameSession(sessionId, t));
     } catch (e) {
       onError((e as Error).message);
     }
@@ -253,8 +275,40 @@ export function WorkspacePage({ sessionId, bar, onError, replyPreferences }: {
     }
   };
   const activeSelection = selection?.file === activeFile ? selection : null;
+  useEffect(() => {
+    try {
+      localStorage.setItem(ASSISTANT_WIDTH_KEY, String(assistantWidth));
+      localStorage.setItem(ASSISTANT_COLLAPSED_KEY, String(assistantCollapsed));
+    } catch { /* Bỏ qua nếu trình duyệt chặn lưu trữ */ }
+  }, [assistantWidth, assistantCollapsed]);
+
+  useEffect(() => {
+    if (!resizing) return;
+    const updateWidth = (clientX: number) => {
+      const rect = mainRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      const rawWidth = rect.right - clientX;
+      if (rawWidth < COLLAPSE_THRESHOLD) {
+        setAssistantCollapsed(true);
+        return;
+      }
+      setAssistantCollapsed(false);
+      setAssistantWidth(clampAssistantWidth(rawWidth, rect.width));
+    };
+    const onMove = (e: PointerEvent) => updateWidth(e.clientX);
+    const stop = () => setResizing(false);
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", stop);
+    window.addEventListener("pointercancel", stop);
+    return () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", stop);
+      window.removeEventListener("pointercancel", stop);
+    };
+  }, [resizing]);
+
   const showQuickDraft = (draft: QuickActionDraft) => {
-    setAssistantOpen(true);
+    setAssistantCollapsed(false);
     setPane("assistant");
     setQuickDraft(draft);
   };
@@ -302,24 +356,6 @@ export function WorkspacePage({ sessionId, bar, onError, replyPreferences }: {
         workspaceId={session.workspace_id}
         activeId={sessionId}
         connected={chat.connected}
-        right={
-          <>
-            <div className="session-title">
-              {editingTitle !== null ? (
-                <form onSubmit={(e) => { e.preventDefault(); saveTitle(); }}>
-                  <input autoFocus value={editingTitle} onChange={(e) => setEditingTitle(e.target.value)} onBlur={saveTitle}
-                    onKeyDown={(e) => e.key === "Escape" && setEditingTitle(null)} aria-label={tr("Tên phiên")} maxLength={200} />
-                  <button className="btn icon ghost" type="submit" aria-label={tr("Lưu tên phiên")}><Check size={16} aria-hidden /></button>
-                </form>
-              ) : (
-                <button className="title-btn" onClick={() => setEditingTitle(session?.title ?? "")} title={tr("Đổi tên phiên")}>
-                  <span>{session?.title ?? "…"}</span>
-                  <Pencil size={14} aria-hidden />
-                </button>
-              )}
-            </div>
-          </>
-        }
       />
 
       <div className="surface">
@@ -327,7 +363,14 @@ export function WorkspacePage({ sessionId, bar, onError, replyPreferences }: {
         <button className="btn" aria-pressed={pane === "document"} onClick={() => setPane("document")}>{tr("Tài liệu")}</button>
         <button className="btn" aria-pressed={pane === "assistant"} onClick={() => setPane("assistant")}>{tr("Trợ lý")}</button>
       </div>
-      <div className="main session-main" data-pane={pane} data-assistant-open={assistantOpen}>
+      <div
+        ref={mainRef}
+        className="main session-main"
+        data-pane={pane}
+        data-assistant-collapsed={assistantCollapsed || undefined}
+        data-resizing={resizing || undefined}
+        style={{ "--assistant-width": `${assistantWidth}px` } as CSSProperties}
+      >
         <main
           className={`workspace ${dragging ? "dragging" : ""}`}
           data-drop-label={tr("Thả tệp .xlsx, .docx, .pptx vào đây")}
@@ -392,13 +435,44 @@ export function WorkspacePage({ sessionId, bar, onError, replyPreferences }: {
           </>}
         </main>
         <aside className="session-assistant" aria-label={tr("Trợ lý")}>
+          <div
+            className="assistant-resizer"
+            role="separator"
+            aria-orientation="vertical"
+            aria-label={tr("Kéo để thay đổi chiều rộng khung Trợ lý")}
+            aria-valuemin={COLLAPSED_ASSISTANT_WIDTH}
+            aria-valuemax={MAX_ASSISTANT_WIDTH}
+            aria-valuenow={assistantCollapsed ? COLLAPSED_ASSISTANT_WIDTH : assistantWidth}
+            tabIndex={0}
+            onPointerDown={(e) => {
+              if (e.button !== 0) return;
+              e.preventDefault();
+              setResizing(true);
+            }}
+            onKeyDown={(e) => {
+              const containerWidth = mainRef.current?.getBoundingClientRect().width ?? 0;
+              if (e.key === "ArrowLeft") {
+                e.preventDefault();
+                if (assistantCollapsed) {
+                  setAssistantCollapsed(false);
+                  setAssistantWidth(MIN_ASSISTANT_WIDTH);
+                } else {
+                  setAssistantWidth((w) => clampAssistantWidth(w + 20, containerWidth));
+                }
+              } else if (e.key === "ArrowRight") {
+                e.preventDefault();
+                if (!assistantCollapsed && assistantWidth <= MIN_ASSISTANT_WIDTH) {
+                  setAssistantCollapsed(true);
+                } else if (!assistantCollapsed) {
+                  setAssistantWidth((w) => clampAssistantWidth(w - 20, containerWidth));
+                }
+              }
+            }}
+          />
           <header className="assistant-head">
-            <button className="btn icon assistant-toggle" aria-expanded={assistantOpen} aria-controls="session-chat"
-              title={tr(assistantOpen ? "Ẩn trợ lý" : "Mở trợ lý")}
-              aria-label={tr(assistantOpen ? "Ẩn trợ lý" : "Mở trợ lý")}
-              onClick={() => setAssistantOpen(!assistantOpen)}>
-              {assistantOpen ? <PanelRightClose size={16} aria-hidden /> : <PanelRightOpen size={16} aria-hidden />}
-            </button>
+            <span className="assistant-icon" aria-hidden="true">
+              <Bot size={16} />
+            </span>
             <h2>{tr("Trợ lý")}</h2>
           </header>
           <div id="session-chat">

@@ -59,6 +59,10 @@ class Connect(BaseModel):
     name: str | None = Field(None, max_length=120)
 
 
+class RenameWorkspace(BaseModel):
+    name: str = Field(min_length=1, max_length=255)
+
+
 def verify_root(db, root, owner_id):
     if not isinstance(root, managed_fs.ManagedRoot):
         private_dir = get_settings().storage_dir.resolve()
@@ -75,7 +79,7 @@ def attach_root(db, workspace, root):
     verify_root(db, root, workspace.user_id)
     workspace.ancestors = root.ancestors
     workspace.root_path = str(root.path)
-    workspace.display_name = root.path.name
+    workspace.display_name = workspace.display_name or root.path.name
     workspace.archived = False
     old = service.ROOTS.get(workspace.id)
     if workspace.id:
@@ -173,6 +177,22 @@ def disconnect(workspace_id: str, request: Request, db=Depends(get_db), user=Dep
     with service.LOCK:
         workspace = get_workspace(db, workspace_id, user)
         detach_root(db, workspace)
+        return output(workspace)
+
+
+@router.patch("/{workspace_id}")
+def rename_workspace(workspace_id: str, body: RenameWorkspace, request: Request,
+                     db=Depends(get_db), user=Depends(current_user)):
+    require_local(request)
+    name = body.name.strip()
+    if not name:
+        raise HTTPException(422, "Tên workspace không được để trống.")
+    with service.LOCK:
+        workspace = get_workspace(db, workspace_id, user)
+        if workspace.archived:
+            raise HTTPException(404, "Không tìm thấy workspace")
+        workspace.display_name = name
+        db.commit()
         return output(workspace)
 
 
@@ -284,23 +304,36 @@ def put_rule(workspace_id: str, body: Rule, request: Request, db=Depends(get_db)
         return {"ok": True}
 
 
+def _read_workspace_version(workspace_id: str, path: str, *, revision: str | None = None,
+                            snapshot: str | None = None, conflict_message: str) -> tuple[bytes, str, bool]:
+    access = service.WorkspaceAccess(workspace_id, owner=True)
+    if snapshot:
+        return access.snapshot(path, snapshot), f"snapshot:{snapshot}", True
+    data, current = access.read(path)
+    if revision and current != revision:
+        raise HTTPException(409, conflict_message)
+    return data, current, False
+
+
 @router.get("/{workspace_id}/content")
 def content(workspace_id: str, request: Request, path: str, revision: str | None = None,
-            db=Depends(get_db), user=Depends(current_user)):
+            snapshot: str | None = None, db=Depends(get_db), user=Depends(current_user)):
     require_local(request)
     workspace = get_workspace(db, workspace_id, user)
     try:
-        data, current = service.WorkspaceAccess(workspace.id, owner=True).read(path)
+        data, _, _ = _read_workspace_version(
+            workspace.id, path, revision=revision, snapshot=snapshot,
+            conflict_message="Tệp đã thay đổi. Hãy tải lại bảng tính.",
+        )
     except OSError as error:
         raise failure(error) from None
-    if revision and current != revision:
-        raise HTTPException(409, "Tệp đã thay đổi. Hãy tải lại bảng tính.")
     return Response(data, media_type="application/octet-stream", headers={"Cache-Control": "no-store"})
 
 
 @router.get("/{workspace_id}/visual")
 def visual(workspace_id: str, request: Request, path: str,
-           view: Literal["thumbnail", "slides", "page", "equations"], index: int = 0, revision: str | None = None,
+           view: Literal["thumbnail", "slides", "page", "equations"], index: int = 0,
+           revision: str | None = None, snapshot: str | None = None,
            db=Depends(get_db), user=Depends(current_user)):
     from .files import _validate_office_zip
 
@@ -311,11 +344,12 @@ def visual(workspace_id: str, request: Request, path: str,
             or (view == "equations" and kind != "docx")):
         raise HTTPException(415, "Định dạng này không hỗ trợ chế độ xem")
     try:
-        data, current = service.WorkspaceAccess(workspace.id, owner=True).read(path)
+        data, current, _ = _read_workspace_version(
+            workspace.id, path, revision=revision, snapshot=snapshot,
+            conflict_message="Tệp đã thay đổi. Hãy tải lại bản xem trước.",
+        )
     except OSError as error:
         raise failure(error) from None
-    if revision and revision != current:
-        raise HTTPException(409, "Tệp đã thay đổi. Hãy tải lại bản xem trước.")
     if view == "slides" and not render.available():
         return {"available": False, "pages": 0}
     cache_key = hashlib.sha256(f"{workspace.id}/{current}".encode()).hexdigest()[:32]
@@ -346,16 +380,17 @@ def visual(workspace_id: str, request: Request, path: str,
 
 @router.get("/{workspace_id}/preview")
 def preview(workspace_id: str, request: Request, path: str, revision: str | None = None,
-            paragraph: int | None = None, sheet: str | None = None, cells: str | None = None,
-            db=Depends(get_db), user=Depends(current_user)):
+            snapshot: str | None = None, paragraph: int | None = None, sheet: str | None = None,
+            cells: str | None = None, db=Depends(get_db), user=Depends(current_user)):
     from .files import _validate_office_zip
 
     require_local(request)
     workspace = get_workspace(db, workspace_id, user)
     try:
-        data, current = service.WorkspaceAccess(workspace.id, owner=True).read(path)
-        if revision and current != revision:
-            raise HTTPException(409, "Tệp nguồn đã thay đổi kể từ khi được trích dẫn")
+        data, current, is_snapshot = _read_workspace_version(
+            workspace.id, path, revision=revision, snapshot=snapshot,
+            conflict_message="Tệp nguồn đã thay đổi kể từ khi được trích dẫn",
+        )
         kind = service.kind(path)
         if kind not in service.OFFICE:
             raise HTTPException(415, "Định dạng này chỉ hỗ trợ tải về")
@@ -369,8 +404,8 @@ def preview(workspace_id: str, request: Request, path: str, revision: str | None
             args.update(sheet=sheet, range=cells)
         tool = REGISTRY[tool_name]
         result = tool.handler(tool.args_model.model_validate(args), ToolCtx(path=io.BytesIO(data), selection=None))
-        styles = {"manual_styles": manual.workbook_styles(data)} if kind == "xlsx" and not revision else {}
-        return {"kind": kind, "revision": current, "outline": result, **styles}
+        styles = {"manual_styles": manual.workbook_styles(data)} if kind == "xlsx" and (not revision or is_snapshot) else {}
+        return {"kind": kind, "revision": snapshot or current, "outline": result, **styles}
     except (OSError, UnicodeError) as error:
         raise failure(error) from None
     except HTTPException:

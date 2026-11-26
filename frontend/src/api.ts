@@ -94,6 +94,7 @@ export const api = {
   workspaces: (cursor?: number) => request<{ workspaces: LocalWorkspace[]; next_cursor?: number | null }>(
     cursor === undefined ? "/api/workspaces" : `/api/workspaces?cursor=${cursor}`),
   connectWorkspace: () => request<LocalWorkspace | null>("/api/workspaces", json("POST", {})),
+  renameWorkspace: (id: string, name: string) => request<LocalWorkspace>(`/api/workspaces/${id}`, json("PATCH", { name })),
   forgetWorkspace: (id: string) => request<void>(`/api/workspaces/${id}`, { method: "DELETE" }),
   reconnectWorkspace: (id: string) => request<LocalWorkspace>(`/api/workspaces/${id}/connection`, json("POST", {})),
   disconnectWorkspace: (id: string) => request<LocalWorkspace>(`/api/workspaces/${id}/connection`, json("DELETE", {})),
@@ -106,18 +107,26 @@ export const api = {
     `/api/workspaces/${id}/file-rules/effective?${new URLSearchParams({ path, directory: String(directory) })}`),
   setWorkspaceRule: (id: string, path: string, denied: WorkspaceRight[], directory: boolean) =>
     request<{ ok: boolean }>(`/api/workspaces/${id}/file-rules`, json("PUT", { relative_path: path, denied, directory })),
-  workspaceContentUrl: (id: string, path: string, revision?: string) =>
-    `/api/workspaces/${id}/content?path=${encodeURIComponent(path)}${revision ? `&revision=${encodeURIComponent(revision)}` : ""}`,
-  workspaceVisualUrl: (id: string, path: string, view: "thumbnail" | "slides" | "page" | "equations", revision = "", index = 0) =>
-    `/api/workspaces/${id}/visual?${new URLSearchParams({ path, view, revision, index: String(index) })}`,
-  workspaceSlides: (id: string, path: string, revision: string) =>
-    request<{ available: boolean; pages: number }>(api.workspaceVisualUrl(id, path, "slides", revision)),
-  workspaceEquations: (id: string, path: string, revision: string) =>
-    request<{ latex: string; display: boolean }[]>(api.workspaceVisualUrl(id, path, "equations", revision)),
+  workspaceContentUrl: (id: string, path: string, revision?: string, snapshot?: string) => {
+    const query = new URLSearchParams({ path });
+    if (revision) query.set("revision", revision);
+    if (snapshot) query.set("snapshot", snapshot);
+    return `/api/workspaces/${id}/content?${query}`;
+  },
+  workspaceVisualUrl: (id: string, path: string, view: "thumbnail" | "slides" | "page" | "equations", revision = "", index = 0, snapshot?: string) => {
+    const params: Record<string, string> = { path, view, revision, index: String(index) };
+    if (snapshot) params.snapshot = snapshot;
+    return `/api/workspaces/${id}/visual?${new URLSearchParams(params)}`;
+  },
+  workspaceSlides: (id: string, path: string, revision: string, snapshot?: string) =>
+    request<{ available: boolean; pages: number }>(api.workspaceVisualUrl(id, path, "slides", revision, 0, snapshot)),
+  workspaceEquations: (id: string, path: string, revision: string, snapshot?: string) =>
+    request<{ latex: string; display: boolean }[]>(api.workspaceVisualUrl(id, path, "equations", revision, 0, snapshot)),
   openWorkspaceFile: (sessionId: string, path: string) =>
     request<void>(`/api/sessions/${sessionId}/workspace-file`, json("PUT", { path })),
-  workspacePreview: (id: string, path: string, source?: Pick<Source, "target" | "revision">) => {
+  workspacePreview: (id: string, path: string, source?: Pick<Source, "target" | "revision">, snapshot?: string) => {
     const query = new URLSearchParams({ path });
+    if (snapshot) query.set("snapshot", snapshot);
     if (source) {
       query.set("revision", source.revision);
       if (source.target.kind === "docx") query.set("paragraph", String(source.target.paragraph));

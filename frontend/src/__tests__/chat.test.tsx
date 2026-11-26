@@ -182,14 +182,15 @@ describe("ChatPanel", () => {
     expect(screen.getByRole("status").textContent).toContain("Đang xử lý…");
   });
 
-  it("lọc Skill theo loại tệp đang mở, hỗ trợ nút Hiện tất cả và nút Chọn Skill", async () => {
+  it("lọc Skill theo loại tệp đang mở qua lệnh slash, hỗ trợ nút Hiện tất cả và ẩn nút Chọn Skill", async () => {
     vi.spyOn(api, "skills").mockResolvedValue([
       { name: "data-analyst", title: "Phân tích dữ liệu", description: "Phân tích Excel", kinds: ["xlsx"] },
       { name: "business-report", title: "Báo cáo kinh doanh", description: "Báo cáo Word", kinds: ["docx"] },
     ]);
     render(<ChatPanel {...base} activeFileKind="xlsx" items={[]} onSend={() => {}} />);
-    const pickerBtn = await screen.findByRole("button", { name: "Chọn Skill" });
-    fireEvent.click(pickerBtn);
+    await vi.waitFor(() => expect(api.skills).toHaveBeenCalled());
+    expect(screen.queryByRole("button", { name: "Chọn Skill" })).toBeNull();
+    fireEvent.change(screen.getByLabelText("Yêu cầu"), { target: { value: "/" } });
     await screen.findByRole("option", { name: /Phân tích dữ liệu/ });
     expect(screen.queryByRole("option", { name: /Báo cáo kinh doanh/ })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /Hiện tất cả/ }));
@@ -253,19 +254,21 @@ describe("ChatPanel", () => {
       { name: "business-report", title: "Báo cáo kinh doanh", description: "Báo cáo Word", kinds: ["docx"] },
     ]);
     render(<ChatPanel {...base} activeFileKind="xlsx" items={[]} onSend={() => {}} />);
-    const pickerBtn = await screen.findByRole("button", { name: "Chọn Skill" });
+    await vi.waitFor(() => expect(api.skills).toHaveBeenCalled());
+    const textarea = screen.getByLabelText("Yêu cầu");
 
-    fireEvent.click(pickerBtn);
+    fireEvent.change(textarea, { target: { value: "/" } });
     await screen.findByRole("option", { name: /Phân tích dữ liệu/ });
     expect(screen.queryByRole("option", { name: /Báo cáo kinh doanh/ })).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: /Hiện tất cả/ }));
     await screen.findByRole("option", { name: /Báo cáo kinh doanh/ });
 
-    fireEvent.click(pickerBtn);
+    fireEvent.keyDown(textarea, { key: "Escape" });
     expect(screen.queryByRole("listbox", { name: "Chọn Skill" })).toBeNull();
 
-    fireEvent.click(pickerBtn);
+    fireEvent.change(textarea, { target: { value: "" } });
+    fireEvent.change(textarea, { target: { value: "/" } });
     await screen.findByRole("option", { name: /Phân tích dữ liệu/ });
     expect(screen.queryByRole("option", { name: /Báo cáo kinh doanh/ })).toBeNull();
   });

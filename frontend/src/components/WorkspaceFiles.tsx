@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type WorkspacePreview } from "../api";
 import type { OfficeFile, FileKind, QuickActionDraft, Selection, Source, WorkspaceEntry } from "../types";
 import { FileList } from "./FileList";
-import { XlsxView } from "./PreviewPane";
+import { DocxPrint, XlsxView } from "./PreviewPane";
 import { DirectOfficeEditor } from "./DirectOfficeEditor";
 import { SlideViewer } from "./SlideViewer";
 import { SelectionActions } from "./SelectionActions";
@@ -65,6 +65,10 @@ export function WorkspaceFiles({ id, reload, onError, source, onQuick, permissio
   const sourceParagraph = useRef<HTMLElement>(null);
   const [history, setHistory] = useState<Awaited<ReturnType<typeof api.workspaceHistory>> | null>(null);
   const [showHistory, setShowHistory] = useState(false);
+  const [selectedSnapshotId, setSelectedSnapshotId] = useState<string | null>(null);
+  const [historyPreview, setHistoryPreview] = useState<{ snapshot: string; preview: WorkspacePreview } | null>(null);
+  const [historyPreviewError, setHistoryPreviewError] = useState("");
+  const [historyPreviewLoading, setHistoryPreviewLoading] = useState(false);
   const [showReview, setShowReview] = useState(false);
   const [quickSelection, setQuickSelection] = useState<Selection | null>(null);
   const update = () => setRefresh((n) => n + 1);
@@ -73,6 +77,9 @@ export function WorkspaceFiles({ id, reload, onError, source, onQuick, permissio
     setView("edit");
     setHistory(null);
     setShowHistory(false);
+    setSelectedSnapshotId(null);
+    setHistoryPreview(null);
+    setHistoryPreviewError("");
     setShowReview(false);
     setFile({ path });
   };
@@ -169,6 +176,44 @@ export function WorkspaceFiles({ id, reload, onError, source, onQuick, permissio
   }, [id, openPath, preview, isDraft]);
 
   useEffect(() => {
+    if (!showHistory || !history) {
+      setSelectedSnapshotId(null);
+      setHistoryPreview(null);
+      setHistoryPreviewError("");
+      setHistoryPreviewLoading(false);
+      return;
+    }
+    setSelectedSnapshotId((current) =>
+      current && history.versions.some((v) => v.id === current) ? current : (history.versions[0]?.id ?? null),
+    );
+  }, [showHistory, history]);
+
+  useEffect(() => {
+    if (!showHistory || !openPath || !selectedSnapshotId || isDraft) {
+      setHistoryPreview(null);
+      setHistoryPreviewError("");
+      setHistoryPreviewLoading(false);
+      return;
+    }
+    let current = true;
+    setHistoryPreviewLoading(true);
+    setHistoryPreviewError("");
+    api.workspacePreview(id, openPath, undefined, selectedSnapshotId).then((data) => {
+      if (current) {
+        setHistoryPreview({ snapshot: selectedSnapshotId, preview: data });
+        setHistoryPreviewLoading(false);
+      }
+    }).catch((cause: Error) => {
+      if (current) {
+        setHistoryPreview(null);
+        setHistoryPreviewError(cause.message);
+        setHistoryPreviewLoading(false);
+      }
+    });
+    return () => { current = false; };
+  }, [id, openPath, showHistory, selectedSnapshotId, isDraft]);
+
+  useEffect(() => {
     const paragraph = sourceParagraph.current;
     if (!paragraph) return;
     paragraph.scrollIntoView({ block: "nearest" });
@@ -184,6 +229,9 @@ export function WorkspaceFiles({ id, reload, onError, source, onQuick, permissio
     setFile(null);
     setHistory(null);
     setShowHistory(false);
+    setSelectedSnapshotId(null);
+    setHistoryPreview(null);
+    setHistoryPreviewError("");
     setShowReview(false);
     update();
   };
@@ -213,6 +261,25 @@ export function WorkspaceFiles({ id, reload, onError, source, onQuick, permissio
     if (file && preview) setEditor({ path: file.path, revision: preview.revision, target });
   };
   const manualSaved = (path: string) => { setSavedPath(path); update(); };
+  const selectedSnapshot = showHistory && history && selectedSnapshotId
+    ? history.versions.find((v) => v.id === selectedSnapshotId) ?? null
+    : null;
+  const activeHistoryPreview = selectedSnapshot && historyPreview?.snapshot === selectedSnapshot.id
+    ? historyPreview.preview
+    : null;
+  const hidingLiveForHistory = Boolean(showHistory && selectedSnapshot);
+  const restoreSnapshot = async (snapshotId: string) => {
+    if (!file || !history) return;
+    await action(async () => {
+      await api.restoreWorkspace(id, file.path, snapshotId, history.revision);
+      setHistory(null);
+      setShowHistory(false);
+      setSelectedSnapshotId(null);
+      setHistoryPreview(null);
+      setFile({ path: file.path });
+      update();
+    });
+  };
   return <section className={`local-workspace${spreadsheet ? " workspace-spreadsheet" : ""}`} aria-label={tr("Tệp trong workspace")}>
     {!error && !permissionsOnly && tabs.length > 0 && <FileList files={tabs.map((path) => ({
       id: path, name: draft?.id === path ? draft.name : path, kind: draft?.id === path ? draft.kind : path.split(".").at(-1)?.toLowerCase() as FileKind,
@@ -270,12 +337,12 @@ export function WorkspaceFiles({ id, reload, onError, source, onQuick, permissio
             setFile({ path: file.path }); update();
           })}>{direction === "undo" ? <Undo2 size={16} aria-hidden /> : <Redo2 size={16} aria-hidden />}</button>)}
         <button className="btn icon" title={tr("Lịch sử")} aria-label={tr("Lịch sử")} disabled={busy || !preview} aria-expanded={showHistory}
-          onClick={isDraft ? onDraftHistory : () => setShowHistory(!showHistory)}><History size={16} aria-hidden /></button>
-        {preview?.kind === "docx" && <>
+          onClick={isDraft ? onDraftHistory : () => setShowHistory((open) => !open)}><History size={16} aria-hidden /></button>
+        {!hidingLiveForHistory && preview?.kind === "docx" && <>
           {view === "outline" && <button type="button" className="btn" onClick={() => setView("edit")}>{tr("Bản chỉnh sửa")}</button>}
           <button type="button" className="btn" onClick={() => setShowReview((open) => !open)} aria-expanded={showReview}>{tr("Duyệt đề xuất")}</button>
         </>}
-        {view === "edit" && preview && ["docx", "xlsx", "pptx"].includes(preview.kind) &&
+        {!hidingLiveForHistory && view === "edit" && preview && ["docx", "xlsx", "pptx"].includes(preview.kind) &&
           <div className="office-tools-host" data-kind={preview.kind} ref={setFormatHost} />}
         {saveNotice === file.path ? <span className="hint" role="status">{tr("Tệp được lưu tự động.")}</span>
           : savedPath === file.path && <span className="hint" role="status">{tr("Đã lưu tệp")}</span>}
@@ -284,16 +351,78 @@ export function WorkspaceFiles({ id, reload, onError, source, onQuick, permissio
       <div className="workspace-content">
       {previewError && <p role="status">{previewError}</p>}
       {!preview && !previewError && <p className="hint" role="status">{tr("Đang tải…")}</p>}
-      {history && showHistory && <div aria-label={tr("Lịch sử tệp")}>
-        {!history.versions.length && <p>{tr("Chưa có bản lưu trước khi sửa.")}</p>}
-        {history.versions.map((version) => <p key={version.id}>
-          {new Date(version.timestamp * 1000).toLocaleString(locale)}{" "}
-          <button className="btn" disabled={busy} onClick={() => void action(async () => {
-            await api.restoreWorkspace(id, file.path, version.id, history.revision);
-            setHistory(null); setFile({ path: file.path }); update();
-          })}>{tr("Khôi phục")}</button>
-        </p>)}
-      </div>}
+      {history && showHistory && (
+        <div className={`workspace-history-view${selectedSnapshot ? " has-preview" : ""}`} aria-label={tr("Lịch sử tệp")}>
+          <aside className="workspace-history-list">
+            <button type="button" className={`history-version-item${!selectedSnapshot ? " active" : ""}`}
+              onClick={() => { setShowHistory(false); setSelectedSnapshotId(null); }}>
+              <b>{tr("Bản hiện tại")}</b>
+              <small>{tr("Đang mở")}</small>
+            </button>
+            {!history.versions.length && <p className="hint">{tr("Chưa có bản lưu trước khi sửa.")}</p>}
+            {history.versions.map((version) => {
+              const selected = selectedSnapshot?.id === version.id;
+              return (
+                <div key={version.id} className={`history-version-row${selected ? " active" : ""}`}>
+                  <button type="button" className="history-version-btn" aria-current={selected ? "true" : undefined}
+                    onClick={() => setSelectedSnapshotId(version.id)}>
+                    {new Date(version.timestamp * 1000).toLocaleString(locale)}
+                  </button>
+                  <button type="button" className="btn small" disabled={busy}
+                    onClick={() => void restoreSnapshot(version.id)}>{tr("Khôi phục")}</button>
+                </div>
+              );
+            })}
+          </aside>
+          {selectedSnapshot && (
+            <div className="workspace-history-preview">
+              {historyPreviewLoading && <p className="hint" role="status">{tr("Đang tải bản lưu…")}</p>}
+              {historyPreviewError && <p role="alert">{historyPreviewError}</p>}
+              {!historyPreviewLoading && activeHistoryPreview && (
+                <>
+                  {activeHistoryPreview.kind === "docx" && (
+                    <div className="workspace-history-doc">
+                      <DocxPrint file={{ id: file.path }} reloadKey={0} workspaceId={id} snapshot={selectedSnapshot.id} />
+                    </div>
+                  )}
+                  {activeHistoryPreview.kind === "xlsx" && (
+                    <div className="preview-body">
+                      <XlsxView
+                        file={{ id: file.path, name: file.path }}
+                        reloadKey={0}
+                        diff={undefined}
+                        selection={null}
+                        onSelect={() => {}}
+                        workspace={{
+                          contentUrl: api.workspaceContentUrl(id, file.path, undefined, selectedSnapshot.id),
+                          sheets: activeHistoryPreview.outline?.sheets,
+                          styles: activeHistoryPreview.manual_styles,
+                          readOnly: true,
+                          save: async () => {},
+                        }}
+                      />
+                    </div>
+                  )}
+                  {activeHistoryPreview.kind === "pptx" && (
+                    <WorkspaceSlides
+                      key={`history-slides:${file.path}:${selectedSnapshot.id}`}
+                      id={id}
+                      path={file.path}
+                      snapshot={selectedSnapshot.id}
+                      preview={activeHistoryPreview}
+                      reload={0}
+                      editable={false}
+                      onSaved={() => {}}
+                      onSlide={() => {}}
+                    />
+                  )}
+                </>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+      {!hidingLiveForHistory && <>
       {preview?.text !== undefined && <pre>{preview.text}</pre>}
       {preview?.kind === "docx" && showReview && <WordReview key={`review:${file.path}`} fileId={file.path}
         workspaceId={isDraft ? undefined : id} reloadKey={reload + refresh} onEdited={changed}
@@ -346,14 +475,15 @@ export function WorkspaceFiles({ id, reload, onError, source, onQuick, permissio
             version: Number.parseInt(preview.revision.slice(0, 12), 16) });
           setQuickSelection(null);
         }} />}
+      </>}
       </div>
     </section>}
     {editor && <ManualEditor id={id} {...editor} onClose={() => setEditor(null)} onSaved={() => manualSaved(editor.path)} />}
   </section>;
 }
 
-function WorkspaceSlides({ id, path, preview, initialIndex, onSlide, reload, editable, toolbarHost, onSaving, onSaved }: {
-  id?: string; reload: number; editable: boolean; onSaving?: (busy: boolean, error?: string) => void;
+function WorkspaceSlides({ id, path, snapshot, preview, initialIndex, onSlide, reload, editable, toolbarHost, onSaving, onSaved }: {
+  id?: string; snapshot?: string; reload: number; editable: boolean; onSaving?: (busy: boolean, error?: string) => void;
   toolbarHost?: HTMLDivElement | null;
   onSaved: () => void; path: string; preview: WorkspacePreview; initialIndex?: number; onSlide: (index: number) => void;
 }) {
@@ -361,11 +491,11 @@ function WorkspaceSlides({ id, path, preview, initialIndex, onSlide, reload, edi
   const [editing, setEditing] = useState(false);
   useEffect(() => {
     let active = true;
-    (id ? api.workspaceSlides(id, path, preview.revision) : api.pages(path)).then(({ available, pages }) => {
+    (id ? api.workspaceSlides(id, path, snapshot ? "" : preview.revision, snapshot) : api.pages(path)).then(({ available, pages }) => {
       if (active) setRendered(available ? { revision: preview.revision, pages } : null);
     }).catch(() => { if (active) setRendered(null); });
     return () => { active = false; };
-  }, [id, path, preview.revision]);
+  }, [id, path, snapshot, preview.revision]);
   const images = rendered?.revision === preview.revision ? rendered : null;
   const slides = preview.outline?.slides ?? [];
   return <SlideViewer slides={slides} initialIndex={initialIndex} onSlide={onSlide} busy={editing}
@@ -387,6 +517,6 @@ function WorkspaceSlides({ id, path, preview, initialIndex, onSlide, reload, edi
     renderCanvas={editable ? (slide, imageUrl) => <DirectOfficeEditor key={slide.id} slideId={slide.id}
       path={path} workspaceId={id} revision={preview.revision} reload={reload} imageUrl={imageUrl} toolbarHost={toolbarHost}
       onSaved={onSaved} onSaving={(busy, error) => { setEditing(busy); onSaving?.(busy, error); }} /> : undefined}
-    imageUrl={images ? (index) => id ? api.workspaceVisualUrl(id, path, "page", preview.revision, index)
+    imageUrl={images ? (index) => id ? api.workspaceVisualUrl(id, path, "page", snapshot ? "" : preview.revision, index, snapshot)
       : api.pageUrl(path, index, Number(preview.revision)) : undefined} />;
 }

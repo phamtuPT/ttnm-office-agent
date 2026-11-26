@@ -4,11 +4,11 @@ import { api } from "../api";
 import type { AppSettings, Provider } from "../types";
 import { SkillsSettings } from "./SkillsSettings";
 
-const PROVIDERS: { id: Provider; label: string; note: string }[] = [
-  { id: "gemini", label: "Google Gemini", note: "Đám mây, đọc ảnh tốt. Cần khoá API." },
-  { id: "openai", label: "OpenAI", note: "Đám mây. Cần khoá API." },
-  { id: "ollama", label: "Ollama", note: "Chạy trên máy (hoặc Ollama cloud) — dữ liệu không rời máy." },
-  { id: "custom", label: "Tùy chỉnh", note: "Dùng API tương thích với OpenAI." },
+const PROVIDERS: { id: Provider; label: string }[] = [
+  { id: "gemini", label: "Google Gemini" },
+  { id: "openai", label: "OpenAI" },
+  { id: "ollama", label: "Ollama" },
+  { id: "custom", label: "Tùy chỉnh" },
 ];
 
 /** Đổi nhà cung cấp/model ngay khi đang chạy. Khoá API chỉ nhập, không bao giờ hiển thị lại. */
@@ -116,7 +116,7 @@ export function SettingsDialog(p: { onClose: () => void; onSaved: (s: AppSetting
             <label key={x.id} className={s.provider === x.id ? "active" : ""}>
               <input type="radio" name="provider" checked={s.provider === x.id}
                 onChange={() => { resetCatalog(); setS({ ...s, provider: x.id }); }} />
-              <span><b>{tr(x.label)}</b><small>{tr(x.note)}</small></span>
+              <span><b>{tr(x.label)}</b></span>
             </label>
           ))}
         </fieldset>
@@ -150,7 +150,8 @@ export function SettingsDialog(p: { onClose: () => void; onSaved: (s: AppSetting
               </label>
             )}
             {keyProvider && (
-              <label>{tr("Khoá API")} {hasSavedKey ? <span className="pill ok">{tr("đã lưu")}</span> : <span className="pill warn">{tr("chưa có")}</span>}
+              <label>
+                <span className="field-head">{tr("Khoá API")} {hasSavedKey ? <span className="pill ok">{tr("đã lưu")}</span> : <span className="pill warn">{tr("chưa có")}</span>}</span>
                 <input type="password" autoComplete="off" value={keys[keyProvider] ?? ""}
                   onChange={(e) => { resetCatalog(); setKeys({ ...keys, [keyProvider]: e.target.value }); }}
                   placeholder={hasSavedKey ? tr("để trống = giữ khoá đã lưu") : tr("dán khoá API")} />

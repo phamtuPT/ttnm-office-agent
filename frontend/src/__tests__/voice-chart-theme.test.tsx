@@ -182,7 +182,7 @@ describe("SlideViewer và ConfirmDialog", () => {
     expect(screen.queryByText(/"files":/)).toBeNull();
   });
 
-  it("tô sáng cú pháp Python trong ConfirmDialog và nút chuyển giao diện nhanh trên TopBar", async () => {
+  it("tô sáng cú pháp Python trong ConfirmDialog và ẩn nút chuyển Sáng/Tối ngoài TopBar", async () => {
     const { ConfirmDialog } = await import("../components/ConfirmDialog");
     const { container } = render(
       <ConfirmDialog
@@ -197,20 +197,54 @@ describe("SlideViewer và ConfirmDialog", () => {
     expect(container.querySelector(".py-number")?.textContent).toBe("42");
 
     const { TopBar } = await import("../components/TopBar");
-    const onToggleTheme = vi.fn();
+    const onOpenSettings = vi.fn();
+    render(
+      <TopBar
+        bar={{
+          settings: null,
+          onOpenSettings,
+        }}
+        activeId={null}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: /Chuyển giao diện/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Cài đặt" }));
+    fireEvent.click(screen.getByRole("button", { name: "Giao diện" }));
+    expect(onOpenSettings).toHaveBeenCalledWith("appearance");
+  });
+
+  it("click 2 lần vào tab workspace để đổi tên bằng Enter hoặc hủy bằng Escape", async () => {
+    const { TopBar } = await import("../components/TopBar");
+    const onRenameWorkspace = vi.fn().mockResolvedValue(undefined);
     render(
       <TopBar
         bar={{
           settings: null,
           onOpenSettings: () => {},
-          theme: "light",
-          onToggleTheme,
+          workspaceEnabled: true,
+          workspaces: [{ id: "w1", display_name: "Workspace 1", connected: true }],
+          onRenameWorkspace,
         }}
         activeId={null}
+        workspaceId="w1"
       />,
     );
-    fireEvent.click(screen.getByRole("button", { name: "Chuyển giao diện tối" }));
-    expect(onToggleTheme).toHaveBeenCalledOnce();
+
+    const tabLink = screen.getByRole("link", { name: "Workspace 1" });
+    fireEvent.doubleClick(tabLink);
+    const escInput = screen.getByRole("textbox", { name: "Đổi tên nơi làm việc" }) as HTMLInputElement;
+    fireEvent.change(escInput, { target: { value: "Bị hủy" } });
+    fireEvent.keyDown(escInput, { key: "Escape" });
+    expect(screen.queryByRole("textbox", { name: "Đổi tên nơi làm việc" })).toBeNull();
+    expect(onRenameWorkspace).not.toHaveBeenCalled();
+
+    fireEvent.doubleClick(screen.getByRole("link", { name: "Workspace 1" }));
+    const input = screen.getByRole("textbox", { name: "Đổi tên nơi làm việc" }) as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "  Dự án Q4  " } });
+    await act(async () => {
+      fireEvent.submit(input.closest("form")!);
+    });
+    expect(onRenameWorkspace).toHaveBeenCalledWith("w1", "Dự án Q4");
   });
 });
 
@@ -285,5 +319,171 @@ describe("WordReview và WorkspaceFiles", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Đóng đề xuất sửa" }));
     expect(container.querySelectorAll(".word-review")).toHaveLength(0);
+  });
+
+  it("WorkspacePage hiển thị icon Robot tĩnh và cho phép kéo cạnh trái co giãn khung Trợ lý có giới hạn", async () => {
+    HTMLElement.prototype.scrollIntoView = vi.fn();
+    localStorage.removeItem("office-agent:assistant-width");
+    localStorage.removeItem("office-agent:assistant-collapsed");
+    vi.stubGlobal("WebSocket", class { close() {} send() {} });
+    const { api } = await import("../api");
+    vi.spyOn(api, "getSession").mockResolvedValue({
+      id: "s1",
+      title: "Phiên thử nghiệm",
+      created_at: "2026-11-26T00:00:00Z",
+      updated_at: "2026-11-26T00:00:00Z",
+      kind: null,
+      files: [],
+      message_count: 0,
+      messages: [],
+    } as any);
+    vi.spyOn(api, "listFiles").mockResolvedValue([]);
+    vi.spyOn(api, "messages").mockResolvedValue([]);
+    vi.spyOn(api, "skills").mockResolvedValue([]);
+
+    const { WorkspacePage } = await import("../pages/WorkspacePage");
+    const { container } = render(
+      <WorkspacePage
+        sessionId="s1"
+        bar={{ settings: null, onOpenSettings: () => {} }}
+        onError={() => {}}
+      />,
+    );
+
+    const main = await screen.findByLabelText("Trợ lý");
+    expect(main).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Ẩn trợ lý|Mở trợ lý|Đổi tên phiên/ })).toBeNull();
+    const botIcon = container.querySelector(".assistant-head .assistant-icon svg.lucide-bot");
+    expect(botIcon).toBeTruthy();
+    expect(botIcon?.closest("button")).toBeNull();
+
+    const sessionMain = container.querySelector(".session-main") as HTMLElement;
+    vi.spyOn(sessionMain, "getBoundingClientRect").mockReturnValue({
+      left: 0, top: 0, right: 1200, bottom: 800, width: 1200, height: 800, x: 0, y: 0, toJSON: () => {},
+    });
+
+    const separator = screen.getByRole("separator", { name: "Kéo để thay đổi chiều rộng khung Trợ lý" });
+    fireEvent.pointerDown(separator, { button: 0, clientX: 840 });
+    fireEvent(window, new MouseEvent("pointermove", { clientX: 700 }) as any);
+    expect(sessionMain.style.getPropertyValue("--assistant-width")).toBe("500px");
+
+    fireEvent(window, new MouseEvent("pointermove", { clientX: 100 }) as any);
+    expect(sessionMain.style.getPropertyValue("--assistant-width")).toBe("720px");
+
+    fireEvent(window, new MouseEvent("pointermove", { clientX: 980 }) as any);
+    expect(sessionMain.style.getPropertyValue("--assistant-width")).toBe("280px");
+    expect(sessionMain.getAttribute("data-assistant-collapsed")).toBeNull();
+
+    fireEvent(window, new MouseEvent("pointermove", { clientX: 1150 }) as any);
+    expect(sessionMain.getAttribute("data-assistant-collapsed")).toBe("true");
+
+    fireEvent(window, new MouseEvent("pointermove", { clientX: 900 }) as any);
+    expect(sessionMain.getAttribute("data-assistant-collapsed")).toBeNull();
+    expect(sessionMain.style.getPropertyValue("--assistant-width")).toBe("300px");
+
+    fireEvent(window, new MouseEvent("pointerup"));
+    expect(sessionMain.getAttribute("data-resizing")).toBeNull();
+  });
+
+  it("SettingsDialog ẩn mô tả thừa của nhà cung cấp và hiển thị đầy đủ tùy chỉnh model", async () => {
+    const { api } = await import("../api");
+    const empty = { agent: "", lite: "", fallback: "", stt: "" };
+    vi.spyOn(api, "getSettings").mockResolvedValue({
+      provider: "ollama",
+      models: {
+        mock: { ...empty, agent: "mock" },
+        gemini: empty,
+        openai: empty,
+        ollama: empty,
+        custom: empty,
+      },
+      ollama_base_url: "http://localhost:11434/v1",
+      custom_name: "",
+      custom_base_url: "",
+      pii_masking: true,
+      has_key: { gemini: false, openai: false, custom: false },
+      render_available: true,
+    });
+
+    const { SettingsDialog } = await import("../components/SettingsDialog");
+    render(
+      <SettingsDialog section="models" onClose={() => {}} onSaved={() => {}} onError={() => {}} />,
+    );
+
+    await screen.findByText("Google Gemini");
+    expect(screen.getByText("OpenAI")).toBeTruthy();
+    expect(screen.getByText("Ollama")).toBeTruthy();
+    expect(screen.getByText("Tùy chỉnh")).toBeTruthy();
+    expect(screen.queryByText(/Đám mây|dữ liệu không rời máy|tương thích với OpenAI/)).toBeNull();
+    expect(screen.getByLabelText("Model chính")).toBeTruthy();
+    expect(screen.getByLabelText("Model phụ (đặt tên phiên…)")).toBeTruthy();
+  });
+
+  it("WorkspaceFiles Lịch sử hiển thị trạng thái tài liệu tại mốc thời gian được chọn", async () => {
+    const { api } = await import("../api");
+    const { WorkspaceFiles } = await import("../components/WorkspaceFiles");
+    const fetchMock = vi.fn().mockRejectedValue(new Error("offline"));
+    vi.stubGlobal("fetch", fetchMock);
+
+    vi.spyOn(api, "workspaceEntries").mockResolvedValue({
+      id: "w1",
+      display_name: "WS",
+      connected: true,
+      entries: [],
+      next_cursor: null,
+    });
+    const previewSpy = vi.spyOn(api, "workspacePreview").mockImplementation(async (_id, _path, _src, snapshot) => ({
+      kind: "docx",
+      revision: snapshot ?? "rev-cur",
+      outline: {
+        paragraphs: [
+          {
+            index: 0,
+            text: snapshot === "snap-1" ? "Nội dung mốc 1" : snapshot === "snap-2" ? "Nội dung mốc 2" : "Nội dung hiện tại",
+          },
+        ],
+      },
+    }));
+    vi.spyOn(api, "workspaceHistory").mockResolvedValue({
+      revision: "rev-cur",
+      can_undo: true,
+      can_redo: false,
+      versions: [
+        { id: "snap-1", timestamp: 1700000100 },
+        { id: "snap-2", timestamp: 1700000000 },
+      ],
+    });
+    vi.spyOn(api, "canvas").mockResolvedValue({
+      revision: "rev-cur",
+      add: true,
+      margins: { top: 1, right: 1, bottom: 1, left: 1 },
+      page_width: 8.5,
+      items: [{ id: 0, text: "Nội dung hiện tại", editable: true, style: "Normal" }],
+    });
+
+    const { container } = render(
+      <WorkspaceFiles
+        id="w1"
+        reload={0}
+        onError={() => {}}
+        source={null}
+        initialFile="bao-cao.docx"
+      />,
+    );
+
+    const histBtn = await screen.findByRole("button", { name: "Lịch sử" });
+    await vi.waitFor(() => expect(histBtn.hasAttribute("disabled")).toBe(false));
+    fireEvent.click(histBtn);
+
+    await vi.waitFor(() => expect(previewSpy).toHaveBeenCalledWith("w1", "bao-cao.docx", undefined, "snap-1"));
+    await vi.waitFor(() => expect(container.querySelector(".workspace-history-doc .docx-print")).toBeTruthy());
+    expect(container.querySelector(".workspace-history-banner")).toBeNull();
+    expect(screen.queryByRole("button", { name: /Đóng lịch sử|Khôi phục bản này/ })).toBeNull();
+
+    const versionButtons = screen.getAllByRole("button").filter((b) => b.classList.contains("history-version-btn"));
+    expect(versionButtons).toHaveLength(2);
+    fireEvent.click(versionButtons[1]);
+    await vi.waitFor(() => expect(previewSpy).toHaveBeenCalledWith("w1", "bao-cao.docx", undefined, "snap-2"));
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining("snapshot=snap-2")));
   });
 });

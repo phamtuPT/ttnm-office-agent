@@ -149,6 +149,10 @@ export default function App() {
       setOpeningWorkspace(false);
     }
   };
+  const renameWorkspace = async (id: string, name: string) => {
+    const updated = await api.renameWorkspace(id, name);
+    rememberWorkspace(updated);
+  };
   const forgetWorkspace = async (id: string) => {
     await api.forgetWorkspace(id);
     setWorkspaces((items) => items?.filter((item) => item.id !== id) ?? null);
@@ -158,13 +162,13 @@ export default function App() {
   const bar: BarProps = {
     settings,
     onOpenSettings: (section = "models") => setSettingsSection(section),
-    theme,
-    onToggleTheme: () => setMode(theme === "dark" ? "light" : "dark"),
     manageExtensions: !!auth && (!auth.enabled || !!auth.user?.is_admin),
     workspaceEnabled: workspaceEnabled === true,
     workspaces: openWorkspaces,
     onAddWorkspace: () => { setWorkspaceOpenError(null); setChooserOpen(true); },
     onCloseWorkspace: closeWorkspace,
+    onRenameWorkspace: renameWorkspace,
+    onError: setError,
     user: auth?.user,
     onLogout: async () => {
       await api.logout();
