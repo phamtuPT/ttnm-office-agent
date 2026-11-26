@@ -4,13 +4,13 @@ setlocal EnableDelayedExpansion
 cd /d "%~dp0"
 
 echo ==================================================
-echo   Office Agent - Cai dat / Cap nhat (Docker Hub)
+echo   Office Agent - Install / Update (Docker Hub)
 echo ==================================================
 
 docker info >nul 2>&1
 if errorlevel 1 (
-    echo [LOI] Docker Desktop chua chay hoac chua duoc cai dat.
-    echo Hay mo Docker Desktop va thu lai.
+    echo [ERROR] Docker Desktop is not running or not installed.
+    echo Please open Docker Desktop and try again.
     pause
     exit /b 1
 )
@@ -22,17 +22,17 @@ if not exist ".env" (
         if defined GEN_PASS (
             powershell -NoProfile -Command "(Get-Content '.env') -replace 'POSTGRES_PASSWORD=officeagent2026', ('POSTGRES_PASSWORD=' + $env:GEN_PASS) | Set-Content '.env' -Encoding ASCII" >nul 2>&1
         )
-        echo [INFO] Da tao tep .env mac dinh tu .env.example.
+        echo [INFO] Created default .env from .env.example.
     )
 )
 
-echo [1/2] Dang keo cac image phien ban moi nhat tu Docker Hub...
+echo [1/2] Pulling latest images from Docker Hub...
 docker compose pull
 if errorlevel 1 (
-    echo [LOI] Khong keo duoc image tu Docker Hub. Hay kiem tra ket noi mang.
+    echo [ERROR] Failed to pull images from Docker Hub. Please check your internet connection.
     pause
     exit /b 1
 )
 
-echo [2/2] Dang khoi dong he thong va mo trinh duyet...
+echo [2/2] Starting the system and opening the browser...
 call "%~dp0run.bat"

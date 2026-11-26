@@ -4,12 +4,12 @@ setlocal
 cd /d "%~dp0"
 
 echo ==================================================
-echo   Office Agent - Dung cac container
+echo   Office Agent - Stop Containers
 echo ==================================================
 
 docker info >nul 2>&1
 if errorlevel 1 (
-    echo [LOI] Docker Desktop chua chay.
+    echo [ERROR] Docker Desktop is not running.
     pause
     exit /b 1
 )
@@ -18,11 +18,11 @@ powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { $
 
 docker compose stop
 if errorlevel 1 (
-    echo [LOI] Khong dung duoc cac container.
+    echo [ERROR] Failed to stop containers.
     pause
     exit /b 1
 )
 
 echo.
-echo [THANH CONG] Da dung toan bo container va dich vu chon thu muc. Du lieu van duoc giu an toan.
+echo [SUCCESS] Stopped all containers and the folder-picker service. Your data is safely preserved.
 pause
