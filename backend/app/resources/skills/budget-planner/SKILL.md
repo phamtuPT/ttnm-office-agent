@@ -10,7 +10,7 @@ Build a traceable budget workbook with separated assumptions and live Excel form
 
 ## Workflow
 
-1. Pin down scope & list key assumptions first (budget perimeter, period/start month, currency, tax basis, headcount/unit prices/growth rates, one-off vs recurring). Ask the user to confirm unknown assumptions (`[cần xác nhận]`) rather than inventing industry averages.
+1. Pin down scope & key assumptions from the prompt/files (perimeter, period, currency, items). When the user asks to create a budget workbook, ALWAYS build the Excel workbook right away with live formulas (`=C-B`, `=SUM`, `SUMIFS`); for any unprovided line-item names or actuals, use clear sample/template rows (`Hạng mục 1..N`) with empty or `[Cần điền]` assumptions rather than inventing industry figures or stopping to ask before building, then list items to confirm in chat.
 2. Structure the workbook cleanly:
    - **Assumptions (`Giả định`)**: `Hạng mục | Giá trị | Đơn vị | Cơ sở/Nguồn | Ghi chú`.
    - **Detail (`Chi tiết`)**: `Tài khoản cấp 1 | Tài khoản cấp 2 | Mô tả | Tháng 1..12 | Tổng cả năm | Ghi chú`. Every derived monthly/annual figure MUST be a formula referencing `Assumptions` (one-off costs in their specific month; headcount pro-rated by start month; contingency only if approved).

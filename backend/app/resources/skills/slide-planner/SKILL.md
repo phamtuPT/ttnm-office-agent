@@ -10,8 +10,8 @@ Align on the narrative outline before building slides using `pptx_inspect`, `ppt
 
 ## Workflow
 
-1. Pin down three things (ask briefly if unclear): who the audience is, what action/decision you want after the talk, and slide budget / duration.
-2. Present a slide-by-slide outline in chat first (unless the user explicitly asked to build immediately from complete content): one line per slide (`Slide N: Tiêu đề — Thông điệp cốt lõi`) using the narrative arc Situation → Problem → Solution → Evidence → Call to Action.
+1. When the user explicitly asks to build a presentation (e.g., specifies a `.pptx` filename, slide count, or topic to generate now), build the complete deck right away with `pptx_create_presentation` and `pptx_set_notes`, placing clear `[Cần điền]` placeholders for any missing figures or context instead of stopping to ask questions. Only stop to present a slide-by-slide outline first if the user asks solely to plan/outline ("lập dàn ý") without requesting file creation.
+2. When outlining first or building directly, structure the deck along Situation → Problem → Solution → Evidence → Call to Action (`Slide N: Tiêu đề — Thông điệp cốt lõi`).
 3. Build slides cleanly:
    - Max 4 concise bullets per slide (~8–10 words each); place detailed narration and caveats into Speaker Notes via `pptx_set_notes`.
    - Use tables (`pptx_add_table`) or charts (`pptx_add_chart`) where data fits instead of walls of text.

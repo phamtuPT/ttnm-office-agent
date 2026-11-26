@@ -10,7 +10,7 @@ Build a reporting or decision-oriented PowerPoint deck where slide titles alone 
 
 ## Structure (Pyramid, Answer First)
 
-1. Decide the single overarching takeaway sentence and length first (default 8–12 slides for business review, 5–7 for status update), sourcing figures strictly from files in the session.
+1. Decide the overarching takeaway and slide count (respecting any slide count requested by the user; default 5–12 slides otherwise). Source figures strictly from files in the session when available; if the user requests generating the `.pptx` directly with no source file uploaded yet, still build the full presentation right away with `[Cần điền số liệu]` placeholders and complete Speaker Notes (never fabricate numbers and never refuse to create the file), then invite the user to upload supporting data.
 2. Organize slides cleanly:
    - **Slide 1 (Title)**: Decision/question title, date, team/presenter.
    - **Slide 2 (Answer slide)**: One-sentence conclusion as the title; 3 crisp supporting points in body (same order as slides 3–5).

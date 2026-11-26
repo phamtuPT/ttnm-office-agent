@@ -454,7 +454,15 @@ def word_add_comment(args: CommentArgs, ctx: ToolCtx) -> dict:
         # Gồm cả run nằm trong <w:ins>/<w:del> của Track Changes (p.runs bỏ qua chúng)
         runs = [Run(r, p) for r in p._p.iter(qn("w:r")) if r.find(qn("w:commentReference")) is None]
         if not runs:
-            raise ToolError(f"Đoạn {it.index} trống, không gắn nhận xét được")
+            nearby = [
+                j for j in range(len(doc.paragraphs))
+                if j != it.index and any(
+                    r.find(qn("w:commentReference")) is None for r in doc.paragraphs[j]._p.iter(qn("w:r"))
+                )
+            ]
+            nearby.sort(key=lambda j: abs(j - it.index))
+            hint = f" Các đoạn có nội dung gần nhất: {nearby[:3]} — hãy gắn nhận xét vào đoạn có nội dung." if nearby else ""
+            raise ToolError(f"Đoạn {it.index} trống, không gắn nhận xét được.{hint}")
         doc.add_comment(runs, text=it.comment, author=AUTHOR, initials="AI")
         _lift_comment_markup(p)
     doc.save(ctx.path)

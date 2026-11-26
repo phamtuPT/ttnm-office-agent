@@ -1065,3 +1065,45 @@ def test_indirect_prompt_injection_guard_and_untrusted_tool_marker():
     provider = asyncio.run(_run())
     tool_msg = provider.calls[1][0][-1]
     assert tool_msg["results"][0][1]["_untrusted_document_data"] is True
+
+
+def test_word_add_comment_suggests_nearby_nonempty_paragraph(tmp_path):
+    from app.tools.registry import ToolCtx, ToolError
+    from app.tools.word import CommentArgs, word_add_comment
+
+    doc = Document()
+    doc.add_paragraph("Đoạn mở đầu có nội dung.")
+    doc.add_paragraph("")
+    doc.add_paragraph("Đoạn tiếp theo có nội dung.")
+    p = tmp_path / "blank-para.docx"
+    doc.save(p)
+
+    with pytest.raises(ToolError) as exc:
+        word_add_comment(CommentArgs(file="blank-para.docx", items=[{"index": 1, "comment": "Góp ý"}]), ToolCtx(path=p, selection=None))
+    msg = str(exc.value)
+    assert "Đoạn 1 trống" in msg
+    assert "[0, 2]" in msg or "[2, 0]" in msg
+
+
+def test_image_only_ws_turn_instructs_model_to_describe_image(tmp_path, monkeypatch):
+    from app.api import ws as ws_mod
+
+    monkeypatch.setattr(get_settings(), "storage_dir", tmp_path)
+    recorded = []
+
+    class InspectProvider(MockProvider):
+        def user_message(self, text: str, images=None):
+            recorded.append((text, len(images or [])))
+            return super().user_message(text, images)
+
+    monkeypatch.setattr(ws_mod, "get_provider", lambda cfg: InspectProvider([
+        {"text": "Ảnh chứa thông báo hạn nộp ngày 25/12/2026."},
+    ]))
+    b64_img = base64.b64encode(png_bytes()).decode()
+    with _client() as c:
+        sid = _session(c)
+        with c.websocket_connect(f"/ws/sessions/{sid}") as sock:
+            evs = _chat(sock, {"type": "chat", "text": "", "images": [{"mime": "image/png", "data": b64_img}]})
+        done = next(e for e in evs if e["type"] == "message.done")
+        assert "25/12/2026" in done["text"]
+    assert recorded and "chỉ gửi ảnh" in recorded[0][0] and recorded[0][1] == 1

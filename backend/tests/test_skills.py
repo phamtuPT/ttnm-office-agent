@@ -62,3 +62,9 @@ def test_builtin_office_catalog_and_kind_filter():
     assert "data-analyst" in classifier_prompt
     assert "business-report" not in classifier_prompt
     assert "slide-planner" not in classifier_prompt
+
+    all_loaded = [skills.parse_skill((skills.BUILTIN_DIR / n / "SKILL.md").read_text(encoding="utf-8")) for n in skills.builtin_names()]
+    assert len(all_loaded) == 14
+    draft_first_bodies = {s.name: s.body for s in all_loaded}
+    for name in ("slide-planner", "meeting-minutes", "contract-drafter", "budget-planner", "executive-deck"):
+        assert "[Cần điền" in draft_first_bodies[name] or "[Chưa rõ]" in draft_first_bodies[name]

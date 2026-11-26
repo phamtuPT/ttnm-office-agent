@@ -216,7 +216,11 @@ class Connection:
         pii = Anonymizer(session.pii_map) if cfg.pii_masking and cfg.provider != "mock" else None
         ctx = context_block(files, selection.model_dump(exclude_none=True) if selection else None,
                             active_file, list_assets(adir), new_assets)
-        user_text = f"{ctx}\n\n{text}"
+        effective_text = text or (
+            "(Người dùng chỉ gửi ảnh, không kèm lời nhắn: hãy mô tả ngắn gọn nội dung chính "
+            "nhìn thấy trong ảnh trong 1-2 câu rồi gợi ý việc có thể làm tiếp với ảnh này.)"
+        )
+        user_text = f"{ctx}\n\n{effective_text}"
         user_raw = provider.user_message(pii.mask_text(user_text) if pii else user_text, images)
         turn_ids = ({row.id for row in self.db.query(Turn).filter_by(session_id=session.id, workspace_epoch=epoch)}
                     if workspace else None)
