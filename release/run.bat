@@ -49,7 +49,7 @@ if not defined HOST_PYTHON (
 
 for /f "usebackq delims=" %%W in (`powershell -NoProfile -Command "$p=$env:HOST_PYTHON; $w=Join-Path (Split-Path $p) 'pythonw.exe'; if (Test-Path $w) { $w } else { $p }"`) do set "HOST_PYTHONW=%%W"
 
-powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*app.workspaces.companion*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }" >nul 2>&1
+powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and $_.Name -like 'python*' -and $_.CommandLine -like '*app.workspaces.companion*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }" >nul 2>&1
 
 for /f "usebackq delims=" %%K in (`powershell -NoProfile -Command "[Guid]::NewGuid().ToString('N') + [Guid]::NewGuid().ToString('N')"`) do set "WORKSPACE_BRIDGE_KEY=%%K"
 for /f "usebackq delims=" %%B in (`powershell -NoProfile -Command "$l=[Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,0); $l.Start(); try { $l.LocalEndpoint.Port } finally { $l.Stop() }"`) do set "WORKSPACE_BRIDGE_PORT=%%B"
