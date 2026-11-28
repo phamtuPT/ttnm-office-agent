@@ -30,6 +30,7 @@ def check_formula(formula: str, sheetnames: list[str]) -> tuple[str, list[str]]:
     except Exception as e:
         return formula, [f"Công thức sai cú pháp: {e}"]
     depth = 0
+    unbalanced = False
     for t in tokens:
         if t.type == "FUNC" and t.subtype == "OPEN":
             depth += 1
@@ -38,6 +39,14 @@ def check_formula(formula: str, sheetnames: list[str]) -> tuple[str, list[str]]:
                 problems.append(f"Hàm '{name}' không có trong Excel (sẽ thành #NAME?)")
         elif t.type == "FUNC" and t.subtype == "CLOSE":
             depth -= 1
+            if depth < 0:
+                unbalanced = True
+        elif t.type == "PAREN" and t.subtype == "OPEN":
+            depth += 1
+        elif t.type == "PAREN" and t.subtype == "CLOSE":
+            depth -= 1
+            if depth < 0:
+                unbalanced = True
         elif t.type == "OPERAND" and t.subtype == "RANGE":
             m = _REF.match(t.value)
             if m:
@@ -46,14 +55,20 @@ def check_formula(formula: str, sheetnames: list[str]) -> tuple[str, list[str]]:
                     problems.append(f"Tham chiếu tới sheet '{sheet}' không tồn tại (sẽ thành #REF!)")
             elif re.match(r"^[A-Za-z_][\w.]*$", t.value) is None:
                 problems.append(f"Tham chiếu không hợp lệ: {t.value}")
-    if depth != 0:
+    if depth != 0 or unbalanced:
         problems.append("Thiếu hoặc thừa dấu ngoặc")
 
-    def prefix(m: re.Match) -> str:
-        return ("_xlfn." if m.group(2).upper() in MODERN else "") + m.group(2) + "("
+    def _rewrite(m: re.Match) -> str:
+        fn = m.group(2)
+        if not fn or m.group(1):
+            return m.group(0)
+        return ("_xlfn." if fn.upper() in MODERN else "") + fn + "("
 
-    fixed = re.sub(r"(?<![\w.])(_xlfn\.)?([A-Za-z][A-Za-z0-9.]*)\(",
-                   lambda m: m.group(0) if m.group(1) else prefix(m), formula)
+    fixed = re.sub(
+        r'"(?:[^"]|"")*"|\'(?:[^\']|\'\')*\'|(?<![\w.])(_xlfn\.)?([A-Za-z][A-Za-z0-9.]*)\(',
+        _rewrite,
+        formula,
+    )
     return fixed, problems
 
 
@@ -96,4 +111,6 @@ def split_ref(ref: str) -> tuple[str | None, str]:
 
 def cells_in(rng: str) -> int:
     c1, r1, c2, r2 = range_boundaries(rng)
+    if None in (c1, r1, c2, r2):
+        raise ValueError(f"Vùng ô không hợp lệ: {rng}")
     return (c2 - c1 + 1) * (r2 - r1 + 1)

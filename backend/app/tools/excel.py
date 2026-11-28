@@ -59,9 +59,12 @@ def _sheet(wb, name: str):
 
 def _bounds(rng: str) -> tuple[int, int, int, int]:
     try:
-        return range_boundaries(rng)
+        bounds = range_boundaries(rng)
     except (ValueError, TypeError):
         raise ToolError(f"Vùng ô không hợp lệ: {rng}")
+    if any(v is None for v in bounds):
+        raise ToolError(f"Vùng ô không hợp lệ: {rng}")
+    return bounds
 
 
 def _val(v):

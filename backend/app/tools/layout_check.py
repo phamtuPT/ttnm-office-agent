@@ -50,14 +50,15 @@ def _lines(text: str, width_pt: float, size_pt: float, bold: bool) -> int:
         trial = f"{cur} {word}".strip()
         if _text_width_pt(trial, size_pt, bold) <= width_pt or not cur:
             cur = trial
-            # Một từ dài hơn cả khung: PowerPoint ngắt giữa từ
-            extra = math.ceil(_text_width_pt(cur, size_pt, bold) / width_pt) - 1 if width_pt > 0 else 0
-            if extra > 0:
-                count += extra
-                cur = ""
         else:
             count += 1
             cur = word
+        # Một từ dài hơn cả khung: PowerPoint ngắt giữa từ
+        if width_pt > 0 and _text_width_pt(cur, size_pt, bold) > width_pt:
+            extra = math.ceil(_text_width_pt(cur, size_pt, bold) / width_pt) - 1
+            if extra > 0:
+                count += extra
+                cur = ""
     return count
 
 
@@ -94,6 +95,11 @@ def _para_size(shape, p) -> tuple[float, bool]:
     bold = any(font.bold for font in fonts)
     if sizes:
         return max(sizes), bold
+    if p.font is not None:
+        if p.font.bold:
+            bold = True
+        if p.font.size is not None:
+            return p.font.size.pt, bold
     end = p._p.find(qn("a:endParaRPr"))
     if end is not None and end.get("sz"):
         return int(end.get("sz")) / 100, bold
