@@ -34,6 +34,13 @@ class RenderArgs(BaseModel):
                                                       "Bỏ trống = các trang đầu")
 
 
+def _file_meta(ctx: ToolCtx, name: str) -> dict:
+    f = next((x for x in ctx.files if x["name"] == name), None)
+    if f is None:
+        raise ToolError(f"Không có tệp '{name}'")
+    return f
+
+
 @tool("render_pages", "Chụp ảnh trang Word / slide PowerPoint vừa làm để TỰ KIỂM TRA bằng mắt: chữ tràn khung, "
       "hình chồng lấn, bố cục lệch. Gọi sau khi tạo/sửa slide; thấy lỗi thì sửa rồi kiểm tra lại.", RenderArgs,
       available=lambda: render_svc.available())
@@ -42,7 +49,7 @@ def render_pages(args: RenderArgs, ctx: ToolCtx) -> dict:
         raise ToolError("Chỉ render được tệp .docx và .pptx")
     if not render_svc.available():
         return {"available": False, "note": "Máy chủ chưa cài LibreOffice — bỏ qua bước tự kiểm tra bằng hình ảnh"}
-    f = next(x for x in ctx.files if x["name"] == args.file)
+    f = _file_meta(ctx, args.file)
     cache = store.session_dir(ctx.session_id) / "renders" / f["id"] / f"v{f['version']}"
     try:
         pages = render_svc.render(ctx.path, cache)
@@ -79,7 +86,7 @@ class CompareVersionsArgs(BaseModel):
 @tool("compare_versions", "So sánh hai phiên bản của cùng một tệp (xem đã đổi gì) để tóm tắt khác biệt.",
       CompareVersionsArgs)
 def compare_versions(args: CompareVersionsArgs, ctx: ToolCtx) -> dict:
-    f = next(x for x in ctx.files if x["name"] == args.file)
+    f = _file_meta(ctx, args.file)
     to = args.to_version or f["version"]
     a = store.version_path_for(ctx.session_id, f["id"], f["kind"], args.from_version)
     b = store.version_path_for(ctx.session_id, f["id"], f["kind"], to)
@@ -96,10 +103,8 @@ class CompareFilesArgs(BaseModel):
 
 @tool("compare_files", "So sánh hai tệp cùng loại (ví dụ hai bản hợp đồng) và trả về các khác biệt.", CompareFilesArgs)
 def compare_files(args: CompareFilesArgs, ctx: ToolCtx) -> dict:
-    a = next(x for x in ctx.files if x["name"] == args.file)
-    b = next((x for x in ctx.files if x["name"] == args.other), None)
-    if b is None:
-        raise ToolError(f"Không có tệp '{args.other}'")
+    a = _file_meta(ctx, args.file)
+    b = _file_meta(ctx, args.other)
     if a["kind"] != b["kind"]:
         raise ToolError("Chỉ so sánh được hai tệp cùng loại")
     pa = store.version_path_for(ctx.session_id, a["id"], a["kind"], a["version"])
@@ -134,9 +139,15 @@ def image_edit(args: ImageEditArgs, ctx: ToolCtx) -> dict:
         if len(c) != 4 or not all(0 <= v <= 1 for v in c) or c[0] >= c[2] or c[1] >= c[3]:
             raise ToolError("crop phải là [trái, trên, phải, dưới] trong khoảng 0..1, trái < phải, trên < dưới")
         w, h = img.size
-        img = img.crop((int(c[0] * w), int(c[1] * h), int(c[2] * w), int(c[3] * h)))
-    if args.max_width and img.width > args.max_width:
-        img = img.resize((args.max_width, round(img.height * args.max_width / img.width)))
+        box = (int(c[0] * w), int(c[1] * h), int(c[2] * w), int(c[3] * h))
+        if box[0] >= box[2] or box[1] >= box[3]:
+            raise ToolError("Vùng cắt quá nhỏ (kích thước ảnh kết quả bằng 0)")
+        img = img.crop(box)
+    if args.max_width is not None:
+        if args.max_width <= 0:
+            raise ToolError("max_width phải lớn hơn 0")
+        if img.width > args.max_width:
+            img = img.resize((args.max_width, max(1, round(img.height * args.max_width / img.width))))
     if args.grayscale:
         img = img.convert("L")
     buf = io.BytesIO()
