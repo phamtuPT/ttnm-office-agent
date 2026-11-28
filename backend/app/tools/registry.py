@@ -20,6 +20,7 @@ Muốn gửi ảnh cho LLM (ví dụ ảnh render trang) → trả về key "_im
 """
 from dataclasses import dataclass, field
 from pathlib import Path
+import re
 from typing import Any, Callable
 
 from pydantic import BaseModel
@@ -46,7 +47,10 @@ class Selection(BaseModel):
     def is_anchor(self) -> bool:
         if not self.range or self.paragraphs is not None or self.slides is not None:
             return False
-        start, _, end = self.range.replace("$", "").upper().partition(":")
+        start, _, end = self.range.replace("$", "").strip().upper().partition(":")
+        start, end = start.strip(), end.strip()
+        if not re.fullmatch(r"[A-Z]{1,3}[1-9]\d*", start):
+            return False
         return not end or start == end
 
 

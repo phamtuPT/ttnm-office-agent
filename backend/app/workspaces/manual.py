@@ -412,13 +412,15 @@ def edit_ppt(data, edit):
 def target(data, paragraph, slide_id):
     if paragraph is not None:
         doc = Document(BytesIO(data))
-        p = doc.paragraphs[paragraph]
+        p = _word_paragraph(doc, paragraph)
         return {"text": p.text, "editable": doc_writable(doc) and plain_paragraph(p),
                 "styles": [style for style in ("Normal", "Heading 1", "Heading 2") if style in doc.styles],
                 "runs": [{"text": run.text, "bold": run.bold, "italic": run.italic, "underline": run.underline}
                          for run in p.runs]}
     deck = Presentation(BytesIO(data))
-    slide = next(slide for slide in deck.slides if slide.slide_id == slide_id)
+    slide = next((slide for slide in deck.slides if slide.slide_id == slide_id), None)
+    if slide is None:
+        raise ToolError("Slide không còn tồn tại")
     notes = slide.notes_slide.notes_text_frame if slide.has_notes_slide else None
     return {"notes": notes.text if notes is not None else "", "notes_editable": notes is None or plain_frame(notes),
             "shapes": [{"id": shape.shape_id, "name": shape.name, "text": shape.text} for shape in editable_shapes(slide)]}
