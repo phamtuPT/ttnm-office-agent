@@ -110,8 +110,13 @@ def edit_excel(data, edit):
                 raise ToolError("Không thể thêm trang tính với tên này")
             tool, args = "excel_add_sheet", {"sheets": [{"name": edit.name, "rows": []}]}
         else:
+            if edit.sheet not in wb.sheetnames:
+                raise ToolError(f"Không có trang tính '{edit.sheet}'")
             worksheet = wb[edit.sheet]
-            bounds = range_boundaries(edit.range)
+            try:
+                bounds = range_boundaries(edit.range)
+            except (ValueError, TypeError):
+                raise ToolError(f"Vùng ô không hợp lệ: {edit.range}")
             sheet_cells(worksheet, bounds)
             options = edit.model_dump(include={"bold", "italic", "font_family", "font_size", "fill_color", "number_format"},
                                       exclude_none=True)
@@ -247,6 +252,13 @@ def apply_word_font(p, edit, toggle):
                 fonts.set(qn(f"w:{script}"), edit.font_family)
 
 
+def _word_paragraph(doc, index):
+    paras = doc.paragraphs
+    if not 0 <= index < len(paras):
+        raise ToolError(f"Chỉ số đoạn {index} không tồn tại")
+    return paras[index]
+
+
 def edit_word(data, edit):
     doc = Document(BytesIO(data))
     if not doc_writable(doc):
@@ -257,7 +269,7 @@ def edit_word(data, edit):
         if edit.paragraph is None:
             added = doc.add_paragraph(edit.text)
         else:
-            p = doc.paragraphs[edit.paragraph]
+            p = _word_paragraph(doc, edit.paragraph)
             if not plain_paragraph(p):
                 raise ToolError("Không thể chèn sau đoạn này")
             added = doc.add_paragraph(edit.text)
@@ -267,7 +279,7 @@ def edit_word(data, edit):
         new_paragraph = edit.op == "docx.format_paragraph" and edit.paragraph is None
         if not new_paragraph and edit.paragraph is None:
             raise ToolError("Hãy chọn đoạn văn")
-        p = doc.add_paragraph() if new_paragraph else doc.paragraphs[edit.paragraph]
+        p = doc.add_paragraph() if new_paragraph else _word_paragraph(doc, edit.paragraph)
         if not plain_paragraph(p):
             raise ToolError("Đoạn này có cấu trúc chỉ hỗ trợ xem")
         toggle = not paragraph_format(p).get(edit.toggle_font) if edit.toggle_font else False
