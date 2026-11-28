@@ -429,7 +429,7 @@ def fix_newlines(text: str) -> str:
     out = []
     for kind, value in split_math(text):
         if kind == "text":
-            out.append(re.sub(r"\\n(?![A-Za-z])", "\n", value).replace("$", r"\$"))
+            out.append(re.sub(r"\\n(?![a-z])", "\n", value).replace("$", r"\$"))
         else:
             out.append(f"$${value}$$" if kind == "display" else f"${value}$")
     return "".join(out)

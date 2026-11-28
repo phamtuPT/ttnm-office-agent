@@ -101,9 +101,9 @@ def _read_grid(tsv: str, cols: list[float], rows: list[float]) -> tuple[str, lis
     table = [[[] for _ in cols[1:]] for _ in rows[1:]]
     lines: dict[tuple[str, str, str], list[str]] = {}
     for word in csv.DictReader(io.StringIO(tsv), delimiter="\t", quoting=csv.QUOTE_NONE):
-        if word["level"] != "5" or not word["text"].strip():
+        text = (word.get("text") or "").strip()
+        if word.get("level") != "5" or not text:
             continue
-        text = word["text"].strip()
         line = (word["block_num"], word["par_num"], word["line_num"])
         lines.setdefault(line, []).append(text)
         x = int(word["left"]) + int(word["width"]) / 2

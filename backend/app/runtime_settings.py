@@ -16,8 +16,11 @@ SETTINGS_FIELDS = ("provider", "ollama_base_url", "custom_name", "custom_base_ur
 
 
 def custom_base_url(value: str) -> str:
+    raw = value.strip()
+    if not raw or any(ch.isspace() for ch in raw):
+        raise ValueError("Nhập Base URL HTTP hoặc HTTPS hợp lệ, ví dụ https://api.example.com/v1.")
     try:
-        url = httpx.URL(value.strip())
+        url = httpx.URL(raw)
         if url.scheme in {"http", "https"} and url.host and not (url.userinfo or url.query or url.fragment):
             return str(url).rstrip("/")
     except httpx.InvalidURL:
